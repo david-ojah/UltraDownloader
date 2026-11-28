@@ -8,7 +8,15 @@ and builds the finished file only once every piece has arrived. It is designed
 to survive huge downloads, flaky links and expired file-host URLs without
 starting over.
 
-**Current version: 1.3.3**
+**Current version: 1.3.4**
+
+---
+
+## What's new in 1.3.4
+
+- Update notifications now arrive immediately when a release is already published when the app starts.
+- Fixed the Firebase startup callback being ignored even when it announced a newer version.
+- Everything from 1.3.3 remains: the post-update **What's new** banner, in-process torrent engine and **Browse** button for local `.torrent` files.
 
 ---
 

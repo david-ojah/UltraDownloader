@@ -1,4 +1,9 @@
 {
+  "1.3.4": [
+    "Update notifications now arrive immediately when a release is already published when the app starts.",
+    "Fixed the Firebase startup callback being ignored even when it announced a newer version.",
+    "Everything from 1.3.3 remains: the post-update What's new banner, in-process torrent engine and local .torrent picker."
+  ],
   "1.3.3": [
     "Fixed the What's new banner so it appears after an update even when the previous version could not record the update.",
     "Release notes continue to ship inside the app; the banner needs no network call.",

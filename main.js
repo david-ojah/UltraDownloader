@@ -341,18 +341,12 @@ function createWindow(showImmediately = true) {
 let realtimeUnsubscribe = null;
 function startUpdateNotifications() {
   if (realtimeUnsubscribe) return;
-  let lastVersion = '';
-  let firstCallback = true;
+  let lastVersion = app.getVersion();
   realtimeUnsubscribe = firebase.subscribeLatest((latest) => {
     const version = latest && String(latest.version || '').trim();
-    if (!version) { firstCallback = false; return; }
+    if (!version) return;
     if (version === lastVersion) return;
-    const isInitial = firstCallback;
-    firstCallback = false;
     lastVersion = version;
-    // The first callback is the current value; the startup check has just run,
-    // so ignore it and only react to later changes.
-    if (isInitial) return;
     if (version === app.getVersion()) return;
     if (String(db.getSettings().autoCheckUpdates || '1') !== '1') return;
     console.log(`Firebase notify: new version ${version}`);
