@@ -152,6 +152,7 @@ function init() {
     extensionPromptShown: '0',
     updateBannerDismissed: '',
     pendingWhatsNewVersion: '',
+    whatsNewShownVersion: '',
     // Torrent engine. An empty torrentSaveDir means "use downloadDir".
     torrentSaveDir: '',
     torrentMaxActive: '2',

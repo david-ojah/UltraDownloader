@@ -1,4 +1,9 @@
 {
+  "1.3.3": [
+    "Fixed the What's new banner so it appears after an update even when the previous version could not record the update.",
+    "Release notes continue to ship inside the app; the banner needs no network call.",
+    "Everything from 1.3.2 remains: the post-update banner, in-process torrent engine and local .torrent picker."
+  ],
   "1.3.2": [
     "After an update, a one-time What's new banner shows the notes bundled with the new version.",
     "Release notes now ship inside the app, so the banner needs no network call.",

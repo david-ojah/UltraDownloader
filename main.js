@@ -373,17 +373,21 @@ app.whenReady().then(() => {
   // shortcuts from the app entirely.
   Menu.setApplicationMenu(null);
   db.init();
-  // One-time "What's new" banner: install() stores the version being installed
-  // before the app restarts. Detect it here, before the renderer loads, and
-  // clear the flag immediately so the banner cannot appear again.
-  const pending = String(db.getSettings().pendingWhatsNewVersion || '');
-  if (pending) {
-    if (pending === APP_VERSION_LABEL) {
-      const notes = Array.isArray(releaseNotes[APP_VERSION_LABEL]) ? releaseNotes[APP_VERSION_LABEL] : [];
-      whatsNewInfo = { version: APP_VERSION_LABEL, notes };
-    }
-    db.setSettings({ pendingWhatsNewVersion: '' });
+  // One-time "What's new" banner. install() records the target version, but
+  // upgrades from releases without that code leave no flag; onboarding being
+  // complete plus a different shown version identifies that case.
+  const noteSettings = db.getSettings();
+  const pending = String(noteSettings.pendingWhatsNewVersion || '');
+  const shown = String(noteSettings.whatsNewShownVersion || '');
+  const onboardingDone = String(noteSettings.autoStartPromptShown || '') === '1';
+  const dueByPending = pending === APP_VERSION_LABEL;
+  const dueByMigration = !pending && onboardingDone && shown !== APP_VERSION_LABEL;
+  if (dueByPending || dueByMigration) {
+    const notes = Array.isArray(releaseNotes[APP_VERSION_LABEL]) ? releaseNotes[APP_VERSION_LABEL] : [];
+    whatsNewInfo = { version: APP_VERSION_LABEL, notes };
   }
+  if (shown !== APP_VERSION_LABEL) db.setSettings({ whatsNewShownVersion: APP_VERSION_LABEL });
+  if (pending) db.setSettings({ pendingWhatsNewVersion: '' });
   // Keep the Windows login item in step with the saved preference. Only touch
   // the registry when they differ, so a normal launch rewrites nothing.
   const startWithWindows = String(db.getSettings().startWithWindows || '0') === '1';

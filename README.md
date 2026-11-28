@@ -8,7 +8,15 @@ and builds the finished file only once every piece has arrived. It is designed
 to survive huge downloads, flaky links and expired file-host URLs without
 starting over.
 
-**Current version: 1.3.2**
+**Current version: 1.3.3**
+
+---
+
+## What's new in 1.3.3
+
+- Fixed the **What's new** banner so it appears after an update even when the previous version could not record the update.
+- Release notes continue to ship inside the app, so the banner needs no network call.
+- Everything from 1.3.2 remains: the post-update banner, in-process torrent engine and **Browse** button for local `.torrent` files.
 
 ---
 
