@@ -1294,6 +1294,25 @@ $('#saveTorrentSettings').addEventListener('click', async () => {
   await refreshTorrents();
   toast('Torrent settings saved');
 });
+function renderWhatsNew(info) {
+  const banner = $('#whatsNewBanner');
+  if (!banner) return;
+  if (!info || !info.version) {
+    banner.hidden = true;
+    return;
+  }
+  $('#whatsNewTitle').textContent = 'What\'s new in ' + info.version;
+  const list = $('#whatsNewList');
+  list.replaceChildren();
+  const notes = Array.isArray(info.notes) && info.notes.length ? info.notes : ['See the releases page for details.'];
+  for (const note of notes) {
+    const item = document.createElement('li');
+    item.textContent = String(note).replace(/^[-*]\s+/, '');
+    list.appendChild(item);
+  }
+  banner.hidden = false;
+}
+
 function renderUpdateBanner(s) {
   const banner = $('#updateBanner');
   if (!banner) return;
@@ -1407,6 +1426,10 @@ $('#updateBannerDismiss').addEventListener('click', async () => {
   }
   $('#updateBanner').hidden = true;
 });
+$('#whatsNewReleases').addEventListener('click', () => window.api.updater.openReleases());
+$('#whatsNewClose').addEventListener('click', () => {
+  $('#whatsNewBanner').hidden = true;
+});
 $('#getFirefoxExtension').addEventListener('click', async () => {
   try {
     const r = await window.api.firefox.openExtension();
@@ -1518,5 +1541,8 @@ window.api.on('speeds:update', (arr) => {
   } catch {}
   try {
     renderUpdateStatus(await window.api.updater.status());
+  } catch {}
+  try {
+    renderWhatsNew(await window.api.app.whatsNew());
   } catch {}
 })();

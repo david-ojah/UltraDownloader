@@ -8,7 +8,15 @@ and builds the finished file only once every piece has arrived. It is designed
 to survive huge downloads, flaky links and expired file-host URLs without
 starting over.
 
-**Current version: 1.3.1**
+**Current version: 1.3.2**
+
+---
+
+## What's new in 1.3.2
+
+- After an update, a one-time **What's new** banner shows the notes bundled with the new version.
+- Release notes now ship inside the app, so the banner needs no network call.
+- The 1.3.1 changes remain: the in-process libtorrent addon and the **Browse** button for local `.torrent` files.
 
 ---
 

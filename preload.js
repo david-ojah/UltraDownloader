@@ -42,7 +42,8 @@ contextBridge.exposeInMainWorld('api', {
   },
   app: {
     info: () => ipcRenderer.invoke('app:info'),
-    onboardingStatus: () => ipcRenderer.invoke('app:onboardingStatus')
+    onboardingStatus: () => ipcRenderer.invoke('app:onboardingStatus'),
+    whatsNew: () => ipcRenderer.invoke('app:whatsNew')
   },
   updater: {
     check: () => ipcRenderer.invoke('app:updateCheck'),

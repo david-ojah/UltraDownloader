@@ -118,6 +118,9 @@ async function install() {
   }
   setStatus({ state: 'installing', message: 'Closing the app to install the update…', version: downloadedInfo.version });
   logLine(`installing ${downloadedInfo.version}`);
+  // Remember the version we are installing so the next launch can show its
+  // release notes once. A missing version is harmless: no banner will show.
+  if (downloadedInfo.version) saveSetting('pendingWhatsNewVersion', downloadedInfo.version);
   try {
     if (beforeInstall) await beforeInstall();
   } catch (e) {
@@ -128,6 +131,9 @@ async function install() {
       autoUpdater.quitAndInstall(true, true);
     } catch (e) {
       logLine(`quitAndInstall failed: ${e.message}`);
+      // Installation never started: do not leave a banner pending for a
+      // version that is not actually installed.
+      saveSetting('pendingWhatsNewVersion', '');
       setStatus({ state: 'error', message: `Could not start the installer: ${e.message}` });
     }
   }, 1200);

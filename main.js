@@ -12,6 +12,7 @@ const firefox = require('./src/firefox');
 const firebase = require('./src/firebase');
 const autostart = require('./src/autostart');
 const torrents = require('./src/torrents');
+const releaseNotes = require('./src/release-notes.json');
 
 // The package version is kept semver-valid; displayVersion is an optional
 // user-facing label for revisions such as 1.0.1R1.
@@ -68,6 +69,9 @@ let quitTimer = null;
 // Focus checks stay off until the first-run extension prompt and startup
 // update check have finished, so two dialogs cannot overlap.
 let startupSequenceDone = false;
+// Release notes for a version just installed. Set once at startup from the
+// pending flag, then served to the renderer from memory only.
+let whatsNewInfo = null;
 // Declared before the before-quit handler is registered: a second launch calls
 // app.quit() during module load, which fires that handler immediately.
 let powerBlockerId = null;
@@ -369,6 +373,17 @@ app.whenReady().then(() => {
   // shortcuts from the app entirely.
   Menu.setApplicationMenu(null);
   db.init();
+  // One-time "What's new" banner: install() stores the version being installed
+  // before the app restarts. Detect it here, before the renderer loads, and
+  // clear the flag immediately so the banner cannot appear again.
+  const pending = String(db.getSettings().pendingWhatsNewVersion || '');
+  if (pending) {
+    if (pending === APP_VERSION_LABEL) {
+      const notes = Array.isArray(releaseNotes[APP_VERSION_LABEL]) ? releaseNotes[APP_VERSION_LABEL] : [];
+      whatsNewInfo = { version: APP_VERSION_LABEL, notes };
+    }
+    db.setSettings({ pendingWhatsNewVersion: '' });
+  }
   // Keep the Windows login item in step with the saved preference. Only touch
   // the registry when they differ, so a normal launch rewrites nothing.
   const startWithWindows = String(db.getSettings().startWithWindows || '0') === '1';
@@ -546,6 +561,7 @@ ipcMain.handle('downloads:pauseAll', async () => downloader.pauseAll());
 ipcMain.handle('downloads:resumeAll', async () => downloader.resumeAll());
 ipcMain.handle('downloads:queueState', async () => downloader.queueState());
 ipcMain.handle('app:info', async () => ({ version: APP_VERSION_LABEL, name: app.getName(), packaged: app.isPackaged, platform: process.platform }));
+ipcMain.handle('app:whatsNew', async () => whatsNewInfo);
 ipcMain.handle('app:onboardingStatus', async () => {
   const s = db.getSettings();
   const supported = autostart.isSupported();
