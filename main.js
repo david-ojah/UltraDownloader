@@ -617,8 +617,22 @@ ipcMain.handle('downloads:remove', async (e, id, opts = {}) => {
     }
     return { cancelled: false, deletedFile };
   }
-  await downloader.remove(id, opts);
-  return { cancelled: false, deletedFile: false };
+  try {
+    await downloader.remove(id, opts);
+    logDeletion({
+      action: 'remove', id, status: row.status, filename: row.filename,
+      path: row.savePath, partsDir: row.partsDir, bytes: row.downloaded,
+      result: row.savePath ? 'partial-data-removed' : 'file-kept'
+    });
+    return { cancelled: false, deletedFile: false };
+  } catch (e) {
+    logDeletion({
+      action: 'remove-failed', id, status: row.status, filename: row.filename,
+      path: row.savePath, partsDir: row.partsDir, bytes: row.downloaded,
+      error: String((e && e.message) || e)
+    });
+    throw e;
+  }
 });
 ipcMain.handle('downloads:refreshLink', async (e, id, url) => downloader.refreshLink(id, url));
 ipcMain.handle('downloads:chooseFolder', async () => {
@@ -697,6 +711,48 @@ ipcMain.handle('torrents:remove', async (e, id) => {
   }
   return { cancelled: false, deletedFiles: deleteFiles, removed: !!result.removed };
 });
-ipcMain.handle('shell:openPath', async (e, p) => shell.showItemInFolder(p));
-ipcMain.handle('shell:openFile', async (e, p) => shell.openPath(p));
+// Renderer paths can go stale between a transfer ending and the click. Walk up
+// at most three parents to the nearest existing folder, never past a drive
+// root, so "Show folder" still opens something useful.
+function nearestExistingDir(p, maxParents = 3) {
+  let cur = String(p || '');
+  if (!cur) return null;
+  for (let i = 0; i <= maxParents; i++) {
+    try { if (fs.statSync(cur).isDirectory()) return cur; } catch {}
+    const parent = path.dirname(cur);
+    if (!parent || parent === cur) break;
+    cur = parent;
+  }
+  return null;
+}
+ipcMain.handle('shell:openPath', async (e, p) => {
+  try {
+    const target = String(p || '');
+    if (!target || !fs.existsSync(target)) return { ok: false, error: 'path does not exist' };
+    shell.showItemInFolder(target);
+    return { ok: true, error: null };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+ipcMain.handle('shell:openFile', async (e, p) => {
+  try {
+    const target = String(p || '');
+    if (!target || !fs.existsSync(target)) return { ok: false, error: 'file does not exist' };
+    const err = await shell.openPath(target);
+    return { ok: !err, error: err || null };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+ipcMain.handle('shell:openFolder', async (e, p) => {
+  try {
+    const target = nearestExistingDir(p);
+    if (!target) return { ok: false, error: 'folder does not exist' };
+    const err = await shell.openPath(target);
+    return { ok: !err, error: err || null };
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) };
+  }
+});
 ipcMain.handle('app:quit', async () => requestGracefulQuit());

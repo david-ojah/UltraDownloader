@@ -8,7 +8,27 @@ and builds the finished file only once every piece has arrived. It is designed
 to survive huge downloads, flaky links and expired file-host URLs without
 starting over.
 
-**Current version: 1.3.5**
+**Current version: 1.3.6**
+
+---
+
+## What's new in 1.3.6
+
+- **Refresh link works on a running download.** Saving a new link pauses the
+  active transfer, retries transient failures while the link is probed, and
+  verifies several already-downloaded ranges before resuming. The download keeps
+  its row and its part files; nothing is deleted when verification fails.
+- **Progress survives a pause, quit or restart.** On resume, the app rebuilds
+  the byte counts from the actual `.part` files, so a crash or a hard quit no
+  longer loses progress written since the last tick.
+- **Failed and cancelled rows can be removed.** Removing an unfinished download
+  no longer gets stuck or leaves the list behind, and the outcome is reported
+  with a toast and written to `deleted.log`.
+- **Folder opens the part files of an active download.** For a download that is
+  still running, paused or failed, **Folder** opens its `.ud-parts` folder
+  instead of a destination that does not exist yet.
+- Everything from 1.3.5 remains: network adapters are still picked up during a
+  running download.
 
 ---
 
@@ -211,11 +231,16 @@ downloaded files**.
 4. Finished downloads move to the **Finished** tab.
 
 From a download card you can **Pause**, **Resume**, **Cancel**, **Refresh link**,
-or open the destination folder. Finished cards can **Open** the file, **Show in
-folder**, or **Remove** the entry.
+or open the destination folder. **Refresh link** also works while a download is
+running: it pauses the transfer first and resumes automatically once the new
+link is verified. Finished cards can **Open** the file, **Show in folder**, or
+**Remove** the entry.
 
-> `Cancel` deletes the temporary part files for that download. `Remove` on a
-> finished download asks whether to keep the file or delete it too.
+> **Folder** shows where the data lives: the temporary part files while a
+> download is in progress (or paused/failed), and the finished file once it
+> completes. `Cancel` and `Remove` on an unfinished download delete its
+> temporary part files and any partial destination file. `Remove` on a finished
+> download asks whether to keep the file or delete it too.
 
 ---
 
@@ -356,16 +381,19 @@ Free some space and press **Retry**. The partial data is kept.
 File-host links often expire while a large download is paused or fails. The
 partial bytes are not thrown away:
 
-1. Click **Refresh link** on the paused/failed card.
+1. Click **Refresh link** on the paused/failed card — or on a running one; the
+   transfer pauses first.
 2. Paste a fresh link for the same file.
 3. The app verifies the new link by:
    - comparing the total file size, and
-   - downloading a small sample of an already-completed range and comparing it
-     byte-for-byte with what is on disk.
+   - downloading up to three spread samples of already-downloaded ranges and
+     comparing them byte-for-byte with what is on disk.
 4. Only then does it resume from where the old link stopped.
 
-If the new link points at a different file, the app refuses to merge it into
-your partial download.
+If the new link points at a different file, or the existing data cannot be
+verified, the app refuses to merge it: the download stays paused with the
+reason shown, and no part files are deleted. Saving the link closes the sheet
+and reports the outcome as a notification.
 
 ---
 
@@ -646,6 +674,16 @@ MIT. See [LICENSE](LICENSE).
 ---
 
 ## Version history
+
+### 1.3.6
+- **Refresh link** works on a running download: it pauses the transfer, retries
+  transient failures, verifies several downloaded ranges and resumes the same
+  row without deleting part files.
+- Progress after pause, quit or restart is reconciled from the actual `.part`
+  files, so bytes written since the last tick are kept.
+- Failed and cancelled rows can be removed, with fixed modal, toast and
+  `deleted.log` reporting.
+- **Folder** on an ongoing download opens its `.ud-parts` part folder.
 
 ### 1.3.5
 - A running HTTP download now picks up a network adapter connected or enabled

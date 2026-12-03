@@ -57,8 +57,11 @@ contextBridge.exposeInMainWorld('api', {
     openExtension: () => ipcRenderer.invoke('app:openExtension')
   },
   shell: {
+    // openPath reveals a file in Explorer; openFile opens it with its default
+    // app; openFolder opens a folder (or the nearest existing parent).
     openPath: (p) => ipcRenderer.invoke('shell:openPath', p),
-    openFile: (p) => ipcRenderer.invoke('shell:openFile', p)
+    openFile: (p) => ipcRenderer.invoke('shell:openFile', p),
+    openFolder: (p) => ipcRenderer.invoke('shell:openFolder', p)
   },
   on: (channel, cb) => ipcRenderer.on(channel, (e, ...args) => cb(...args))
 });

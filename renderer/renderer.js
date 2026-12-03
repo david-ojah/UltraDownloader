@@ -88,6 +88,12 @@ function toast(msg, type = 'success') {
   setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity .3s'; setTimeout(() => t.remove(), 300); }, 2800);
 }
 
+// IPC errors arrive wrapped ("Error invoking remote method 'x': Error: ...");
+// the user only needs the underlying sentence.
+function errText(e) {
+  return String((e && e.message) || e).replace(/^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/, '');
+}
+
 // First-run onboarding: feature tour plus the Start with Windows choice.
 async function initOnboarding() {
   let status;
@@ -309,8 +315,13 @@ function progressLine(d, speed) {
 }
 
 function activeActions(d) {
-  if (d.status === 'assembling') return '<span class="card-meta">finalizing…</span>';
-  const canRefresh = d.status === 'failed' || d.status === 'paused' || d.status === 'cancelled';
+  const hasFolder = !!(d.savePath || d.partsDir);
+  if (d.status === 'assembling') {
+    return `<span class="card-meta">finalizing…</span>
+      ${hasFolder ? '<button class="btn sm ghost" data-a="reveal">Folder</button>' : ''}`;
+  }
+  const canRefresh = d.status === 'failed' || d.status === 'paused' ||
+    d.status === 'cancelled' || d.status === 'downloading';
   return `
     ${d.status === 'queued' ? '<button class="btn sm primary" data-a="start">Start now</button>' : ''}
     ${d.status === 'failed' ? '<button class="btn sm primary" data-a="start">Retry</button>' : ''}
@@ -318,7 +329,7 @@ function activeActions(d) {
     ${d.status === 'paused' ? '<button class="btn sm primary" data-a="resume">Resume</button>' : ''}
     ${canRefresh ? '<button class="btn sm ghost" data-a="refresh" title="Paste a fresh link and keep what was already downloaded">Refresh link</button>' : ''}
     ${d.status !== 'cancelled' ? '<button class="btn sm danger" data-a="cancel">Cancel</button>' : ''}
-    ${d.savePath ? '<button class="btn sm ghost" data-a="reveal">Folder</button>' : ''}
+    ${hasFolder ? '<button class="btn sm ghost" data-a="reveal">Folder</button>' : ''}
     <button class="btn sm danger" data-a="remove">Remove</button>`;
 }
 
@@ -364,18 +375,33 @@ function buildCard(d, finished) {
   card.querySelectorAll('[data-a]').forEach(btn => {
     btn.addEventListener('click', async () => {
       const a = btn.dataset.a;
-      if (a === 'start') {
-        const r = await window.api.downloads.start(d.id);
-        if (r && r.queued) toast('Waiting for a free slot', 'info');
-      }
-      if (a === 'pause') await window.api.downloads.pause(d.id);
-      if (a === 'resume') await window.api.downloads.resume(d.id);
-      if (a === 'cancel') await window.api.downloads.cancel(d.id);
-      if (a === 'remove') await window.api.downloads.remove(d.id);
       if (a === 'refresh') { openLinkModal(d); return; }
-      if (a === 'reveal') { if (d.savePath) window.api.shell.openPath(d.savePath); }
-      if (a === 'openfile') { if (d.savePath) window.api.shell.openFile(d.savePath); }
-      await refreshDownloads();
+      try {
+        if (a === 'start') {
+          const r = await window.api.downloads.start(d.id);
+          if (r && r.queued) toast('Waiting for a free slot', 'info');
+        }
+        if (a === 'pause') await window.api.downloads.pause(d.id);
+        if (a === 'resume') await window.api.downloads.resume(d.id);
+        if (a === 'cancel') await window.api.downloads.cancel(d.id);
+        if (a === 'remove') await window.api.downloads.remove(d.id);
+        if (a === 'reveal') {
+          // Finished files are revealed in Explorer (with the file selected);
+          // an active download opens the folder that holds its part files.
+          const r = finished
+            ? await window.api.shell.openPath(d.savePath)
+            : await window.api.shell.openFolder(d.partsDir || d.savePath);
+          if (r && !r.ok) toast(r.error || 'Could not open the folder', 'error');
+        }
+        if (a === 'openfile') {
+          const r = await window.api.shell.openFile(d.savePath);
+          if (r && !r.ok) toast(r.error || 'Could not open the file', 'error');
+        }
+      } catch (e) {
+        toast(errText(e), 'error');
+      } finally {
+        await refreshDownloads();
+      }
     });
   });
   return card;
@@ -1149,7 +1175,11 @@ function openLinkModal(d) {
   $('#linkModalFile').textContent = d.filename || 'this download';
   const saved = d.downloaded ? `${fmtBytes(d.downloaded)} of ${fmtBytes(d.totalSize)} already downloaded` : '';
   const remain = d.totalSize && d.downloaded ? `${fmtBytes(Math.max(0, d.totalSize - d.downloaded))} to go` : '';
-  $('#linkModalNote').textContent = [saved, remain].filter(Boolean).join(' — ');
+  const note = [];
+  if (d.status === 'downloading') note.push('Saving a new link pauses this download while it is checked');
+  if (saved) note.push(saved);
+  if (remain) note.push(remain);
+  $('#linkModalNote').textContent = note.join(' — ');
   $('#linkModalError').textContent = d.error && d.status !== 'completed' ? d.error : '';
   $('#linkModalInput').value = /^https?:\/\//i.test(d.url || '') ? d.url : '';
   $('#linkModal').classList.add('open');
@@ -1188,11 +1218,14 @@ $('#linkModalSave').addEventListener('click', async () => {
     await window.api.downloads.resume(id);
     toast('Link verified — resuming from where it stopped');
   } catch (e) {
-    errEl.textContent = String((e && e.message) || e).replace(/^Error invoking remote method '[^']*':\s*(Error:\s*)?/, '');
+    // The main process persisted the reason on the row; close the sheet so the
+    // toast is not hidden behind a backdrop that looks stuck.
+    closeLinkModal();
+    toast(errText(e), 'error');
   } finally {
     btn.disabled = false;
     btn.textContent = 'Verify & resume';
-    await refreshDownloads();
+    try { await refreshDownloads(); } catch {}
   }
 });
 $('#linkModalInput').addEventListener('keydown', (e) => {

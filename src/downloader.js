@@ -168,7 +168,9 @@ function partsDirFor(savePath, id) {
   // which keeps assembling a plain local copy.
   let base = '';
   try { base = String(db.getSettings().tempDir || '').trim(); } catch {}
-  return path.join(base || path.dirname(savePath), PARTS_DIRNAME, String(id));
+  if (!base && savePath) base = path.dirname(savePath);
+  if (!base) base = os.tmpdir();
+  return path.join(base, PARTS_DIRNAME, String(id));
 }
 // Prefer the folder recorded on the row: it survives restarts and setting
 // changes, so resume/cancel always find the parts that actually exist.
@@ -186,7 +188,7 @@ function ensurePartsDir(savePath, id) {
 }
 function removePartsDir(dir) {
   if (!dir) return;
-  try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {}
   // Drop the shared .ud-parts folder once no download is using it.
   try {
     const parent = path.dirname(dir);
@@ -197,6 +199,151 @@ function removePartsDir(dir) {
 }
 function fileSize(p) {
   try { return fs.statSync(p).size; } catch { return -1; }
+}
+
+// ---- Progress reconciliation ----------------------------------------------
+// The <idx>.part files are the only trustworthy record of how much data a
+// download really has: the database can lag by a tick, and an interrupted app
+// may never have written its last progress update. Every resume therefore
+// rebuilds the chunk and row progress from disk first.
+
+function sumPartFiles(dir) {
+  let total = 0;
+  if (!dir) return 0;
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return 0; }
+  for (const name of names) {
+    if (!/^\d+\.part$/.test(name)) continue;
+    try { total += Math.max(0, fs.statSync(path.join(dir, name)).size); } catch {}
+  }
+  return total;
+}
+
+function hasPartFiles(dir) {
+  if (!dir) return false;
+  try { return fs.readdirSync(dir).some((name) => /^\d+\.part$/.test(name)); } catch { return false; }
+}
+
+// Reconcile DB/runtime chunk objects with their part files in place. Returns
+// the true downloaded byte count; only rows whose value actually differs are
+// written, so a resume does not churn the database.
+function reconcileChunksFromParts(partsDir, chunks) {
+  let doneBytes = 0;
+  let changed = false;
+  for (const c of chunks || []) {
+    const len = Math.max(0, (c.end - c.start) + 1);
+    const part = partsDir ? partPathFor(partsDir, c.idx) : null;
+    const size = part ? fileSize(part) : -1;
+    let downloaded;
+    let status;
+    if (size >= 0) {
+      // Part files are authoritative. A part may be shorter while a write is
+      // still in flight; it is then simply a valid prefix to resume from.
+      downloaded = Math.max(0, Math.min(size, len));
+      status = downloaded >= len ? 'completed' : 'pending';
+    } else {
+      downloaded = 0;
+      status = c.status === 'completed' ? 'pending' : c.status;
+    }
+    if (downloaded !== (c.downloaded || 0) || status !== c.status) {
+      c.downloaded = downloaded;
+      c.status = status;
+      changed = true;
+      if (c.id) {
+        try { db.updateChunk(c.id, { downloaded, status }); } catch {}
+      }
+    }
+    doneBytes += downloaded;
+  }
+  return { doneBytes, changed };
+}
+
+// Reconcile one stored row. Single-stream jobs have no chunk rows, so their
+// part 0 is treated as a prefix of the final file.
+function reconcileRowProgress(row) {
+  if (!row || !row.id) return { downloaded: 0, changed: false };
+  const partsDir = partsDirForRow(row, row.id);
+  const chunks = db.getChunks(row.id);
+  let downloaded = 0;
+  let changed = false;
+  if (chunks.length) {
+    const rec = reconcileChunksFromParts(partsDir, chunks);
+    downloaded = rec.doneBytes;
+    changed = rec.changed;
+  } else {
+    const size = fileSize(partPathFor(partsDir, 0));
+    downloaded = size >= 0
+      ? Math.min(size, Math.max(0, Number(row.totalSize) || size))
+      : 0;
+  }
+  if (downloaded !== (row.downloaded || 0)) {
+    db.updateDownload(row.id, { downloaded });
+    changed = true;
+  }
+  if (changed) emit('download:update', db.getDownload(row.id));
+  return { downloaded, changed };
+}
+
+function reconcileStoredProgress() {
+  let rows = [];
+  try { rows = db.listDownloads(); } catch { return; }
+  for (const row of rows) {
+    if (!row || row.status === 'completed' || row.status === 'assembling') continue;
+    if (!row.savePath && !row.partsDir) continue;
+    try { reconcileRowProgress(row); } catch {}
+  }
+}
+
+function sumJobChunks(job) {
+  if (!job || !Array.isArray(job.chunks)) return 0;
+  return job.chunks.reduce((sum, c) =>
+    sum + Math.max(0, Math.min(c.downloaded || 0, (c.end - c.start) + 1)), 0);
+}
+
+// Persist the bytes that are really on disk before a job stops. Chunk rows are
+// rewritten from their part files; a single-stream job is reconciled from its
+// part 0. Returns the persisted byte count.
+function flushJobProgress(job, id) {
+  if (!id) return 0;
+  const row = db.getDownload(id);
+  if (!row) return 0;
+  if (job && Array.isArray(job.chunks) && job.chunks.length) {
+    const partsDir = row.partsDir || job.partsDir || partsDirForRow(row, id);
+    const { doneBytes } = reconcileChunksFromParts(partsDir, job.chunks);
+    if (doneBytes !== (row.downloaded || 0)) {
+      try { db.updateDownload(id, { downloaded: doneBytes }); } catch {}
+    }
+    return doneBytes;
+  }
+  return reconcileRowProgress(row).downloaded;
+}
+
+function killJobProcs(job) {
+  if (!job || !job.procs) return;
+  for (const proc of job.procs) {
+    try { proc.kill(); } catch {}
+  }
+}
+
+async function waitForJobStop(job, timeoutMs = 5000) {
+  if (!job || !job.active) return true;
+  const deadline = Date.now() + timeoutMs;
+  while (job.active && Date.now() < deadline) await sleep(100);
+  return !job.active;
+}
+
+function friendlyError(e) {
+  const msg = String((e && e.message) || e || 'unknown error');
+  if (/socket hang up|ECONNRESET/i.test(msg)) {
+    return 'the connection was reset — check your network and try again';
+  }
+  if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN/i.test(msg)) {
+    return 'cannot reach the server — check your network or the link';
+  }
+  if (/timeout/i.test(msg)) {
+    return 'the server took too long to respond — try again';
+  }
+  return msg;
 }
 
 // ---- Free-space checks -----------------------------------------------------
@@ -373,7 +520,7 @@ async function assembleFile(job, id, savePath, totalSize, chunks) {
   }
 }
 
-function request(url, opts = {}) {
+function request(url, opts = {}, redirects = 0) {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
     const mod = u.protocol === 'https:' ? https : http;
@@ -385,11 +532,15 @@ function request(url, opts = {}) {
       agent: mod === https ? httpsAgent : httpAgent,
       timeout: opts.timeout || 30000
     }, (res) => {
-      // redirect
+      // redirect — cap the chain so a redirect loop cannot hang a worker
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        if (redirects >= 5) {
+          res.resume();
+          return reject(new Error('too many redirects'));
+        }
         const next = new URL(res.headers.location, url).href;
         res.resume();
-        return request(next, opts).then(resolve).catch(reject);
+        return request(next, opts, redirects + 1).then(resolve).catch(reject);
       }
       resolve({ res, finalUrl: url });
     });
@@ -400,8 +551,32 @@ function request(url, opts = {}) {
   });
 }
 
-async function headInfo(url) {
-  const { res } = await request(url, { method: 'HEAD' });
+// A request only deserves another try when the failure looked transient. An
+// explicit fatal flag (wrong content, ignored Range, no size) always wins, and
+// an HTTP status delegates to the same classification the chunk retries use.
+function shouldRetryRequest(e) {
+  if (!e) return false;
+  if (e.fatal) return false;
+  if (e.httpStatus) return isRetryableError(e);
+  return true;
+}
+
+async function withRetries(fn, attempts = 3) {
+  let last;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      last = e;
+      if (!shouldRetryRequest(e) || attempt === attempts - 1) throw e;
+      await sleep(400 * (attempt + 1));
+    }
+  }
+  throw last;
+}
+
+async function headOnce(url) {
+  const { res, finalUrl } = await request(url, { method: 'HEAD' });
   res.resume();
   const code = res.statusCode || 0;
   // A dead/expired link answers 404/410/403 with a tiny HTML error body. Treat
@@ -417,9 +592,70 @@ async function headInfo(url) {
   if (size <= 0) {
     const err = new Error('server did not report a file size');
     err.httpStatus = code;
+    err.fatal = true;
     throw err;
   }
-  return { size, acceptRanges: ar, headers: res.headers, finalUrl: url, status: code };
+  return { size, acceptRanges: ar, headers: res.headers, finalUrl, status: code };
+}
+
+// Some hosts reject HEAD but serve GET ranges fine. Probe with a one-byte range
+// instead and read the real size from Content-Range (or Content-Length when the
+// server ignores Range and answers 200).
+async function probeRangeOnce(url) {
+  const { res, finalUrl } = await request(url, {
+    headers: { Range: 'bytes=0-0' },
+    timeout: 30000
+  });
+  const code = res.statusCode || 0;
+  if (code >= 400) {
+    res.resume();
+    const err = new Error(httpMessage(code));
+    err.httpStatus = code;
+    throw err;
+  }
+  if (code === 206) {
+    const m = /bytes\s+(\d+)-(\d+)\/(\d+)/i.exec(String(res.headers['content-range'] || ''));
+    res.resume();
+    if (!m || parseInt(m[1], 10) !== 0) {
+      const err = new Error('server sent an unexpected byte range');
+      err.fatal = true;
+      throw err;
+    }
+    const size = parseInt(m[3], 10) || 0;
+    if (size <= 0) {
+      const err = new Error('server did not report a file size');
+      err.httpStatus = code;
+      err.fatal = true;
+      throw err;
+    }
+    return {
+      size,
+      acceptRanges: true,
+      headers: res.headers,
+      finalUrl,
+      status: code
+    };
+  }
+  // 200 means Range is ignored. The body is not needed for a size probe.
+  const size = parseInt(res.headers['content-length'] || '0', 10) || 0;
+  res.destroy();
+  if (size <= 0) {
+    const err = new Error('server did not report a file size');
+    err.httpStatus = code;
+    err.fatal = true;
+    throw err;
+  }
+  return { size, acceptRanges: false, headers: res.headers, finalUrl, status: code };
+}
+
+async function headInfo(url) {
+  try {
+    return await withRetries(() => headOnce(url));
+  } catch (e) {
+    // A missing/expired file is a final answer; probing would only repeat it.
+    if (e && (e.httpStatus === 404 || e.httpStatus === 410)) throw e;
+    return withRetries(() => probeRangeOnce(url));
+  }
 }
 
 function httpMessage(code) {
@@ -541,6 +777,9 @@ function requestStart(id) {
 // the limit is honoured. Downloads that only needed their final file built are
 // resumed immediately: that needs no network and no queue slot.
 function autostart() {
+  // Rebuild progress from the part files before anything is queued, so a hard
+  // quit never loses the bytes written since the last progress tick.
+  reconcileStoredProgress();
   let rows = [];
   try { rows = db.listDownloads(); } catch { return; }
   for (const r of rows) {
@@ -561,6 +800,8 @@ function shutdown() {
   for (const [id, job] of jobs.entries()) {
     if (!job.active || job.cancelled) continue;
     job.paused = true;
+    killJobProcs(job);
+    try { flushJobProgress(job, id); } catch {}
     try { clockStop(job, id); } catch {}
   }
 }
@@ -576,7 +817,9 @@ function pauseAll() {
     const row = db.getDownload(id);
     if (!row || row.status === 'completed' || row.status === 'assembling') continue;
     job.paused = true;
+    killJobProcs(job);
     clockStop(job, id);
+    try { flushJobProgress(job, id); } catch {}
     db.updateDownload(id, { status: 'paused' });
     emit('download:update', db.getDownload(id));
     seen.add(id);
@@ -584,6 +827,7 @@ function pauseAll() {
   }
   for (const r of db.listDownloads()) {
     if (r.status !== 'downloading' || seen.has(r.id)) continue;
+    try { reconcileRowProgress(r); } catch {}
     db.updateDownload(r.id, { status: 'paused' });
     emit('download:update', db.getDownload(r.id));
     paused++;
@@ -631,6 +875,9 @@ async function start(id) {
   job.url = row.url;
   job.paused = false;
   job.cancelled = false;
+  job.stale = false;
+  job.procs = new Set();
+  job.chunks = [];
   job.active = true;
   // Carry the time already spent on this download into the new run.
   job.activeMs = Math.max(job.activeMs || 0, row.activeMs || 0);
@@ -640,10 +887,10 @@ async function start(id) {
   try {
     // Everything is already on disk (the app quit while the final file was
     // being built, for example). Build it without touching the network: the
-    // link may be long dead by now.
+    // link may be long dead by now. This is only safe when every part file is
+    // really present; otherwise the normal path below reconciles and resumes.
     const existing = db.getChunks(id);
-    if (existing.length > 0 && row.totalSize > 0 && row.savePath &&
-        existing.every((c) => c.status === 'completed')) {
+    if (existing.length > 0 && row.totalSize > 0 && row.savePath) {
       job.partsDir = partsDirForRow(row, id);
       job.savePath = row.savePath;
       job.totalSize = row.totalSize;
@@ -656,12 +903,17 @@ async function start(id) {
         emit('download:update', db.getDownload(id));
         return;
       }
-      job.chunks = existing.map((c) => ({
-        dbId: c.id, idx: c.idx, start: c.start, end: c.end,
-        downloaded: c.downloaded || 0, status: 'completed'
-      }));
-      await assembleFile(job, id, row.savePath, row.totalSize, job.chunks);
-      return;
+      const covered = existing.reduce((n, c) => n + ((c.end - c.start) + 1), 0);
+      const partsReady = covered === row.totalSize && existing.every((c) =>
+        fileSize(partPathFor(job.partsDir, c.idx)) >= (c.end - c.start + 1));
+      if (partsReady) {
+        job.chunks = existing.map((c) => ({
+          dbId: c.id, idx: c.idx, start: c.start, end: c.end,
+          downloaded: c.end - c.start + 1, status: 'completed'
+        }));
+        await assembleFile(job, id, row.savePath, row.totalSize, job.chunks);
+        return;
+      }
     }
 
     // head
@@ -687,22 +939,29 @@ async function start(id) {
       return;
     }
 
-    db.updateDownload(id, { filename, savePath, totalSize, acceptRanges: acceptRanges ? 1 : 0, status: 'downloading', error: null });
-    emit('download:update', db.getDownload(id));
-
     // Parts sit in the configured temporary folder (or next to the destination
     // when none is set). A resumed download keeps using the folder it already
-    // wrote to, even if the setting was changed since.
+    // wrote to, even if the setting was changed since. Reconcile the chunk and
+    // row progress from those part files before any network work: they are the
+    // authoritative record of what an interrupted run really saved.
     const partsDir = row.partsDir ? ensureDir(row.partsDir) : ensurePartsDir(savePath, id);
     job.partsDir = partsDir;
-    // Pin the folder on the row so a later resume (even after the setting is
-    // changed) still points at the part files that were really written.
-    db.updateDownload(id, { partsDir });
+    const existingChunks = db.getChunks(id);
+    const doneBytes = reconcileChunksFromParts(partsDir, existingChunks).doneBytes;
+    // One write pins the destination, the part folder and the true progress
+    // together, so a crash between updates can never pair a new folder with
+    // stale byte counts.
+    db.updateDownload(id, {
+      filename, savePath, totalSize,
+      acceptRanges: acceptRanges ? 1 : 0,
+      status: 'downloading', error: null,
+      partsDir, downloaded: doneBytes
+    });
+    emit('download:update', db.getDownload(id));
 
     // Fail fast with a readable message instead of downloading for hours and
     // then running out of space. The assembly needs one extra part of
     // headroom on the destination volume.
-    const doneBytes = db.getChunks(id).reduce((a, c) => a + (c.downloaded || 0), 0);
     const spaceSettings = db.getSettings();
     const maxPartBytes = Math.max(1, parseFloat(spaceSettings.maxChunkSizeMB) || 512) * 1024 * 1024;
     job.assemblePart = Math.min(totalSize, maxPartBytes);
@@ -762,7 +1021,7 @@ async function start(id) {
     job.savePath = savePath;
     job.totalSize = totalSize;
     job.startedAt = Date.now();
-    job.lastBytes = rtChunks.reduce((a,c)=>a+c.downloaded,0);
+    job.lastBytes = sumJobChunks(job);
     job.lastTime = Date.now();
     job.connBytes = new Map();
     job.connRate = new Map();
@@ -800,10 +1059,14 @@ async function start(id) {
 
   } catch (e) {
     console.error('START ERR', e && e.stack);
-    const message = (e && e.message) || String(e);
-    if (job.cancelled) {
+    const message = friendlyError(e);
+    if (job.stale) {
+      // stopJobForRefresh turned this run stale on purpose; refreshLink owns
+      // the row state while it waits for the workers to finish.
+    } else if (job.cancelled) {
       // cancel() already set the final state and removed the partial data.
     } else if (job.paused) {
+      try { flushJobProgress(job, id); } catch {}
       db.updateDownload(id, { status: 'paused' });
       emit('download:update', db.getDownload(id));
     } else {
@@ -851,14 +1114,14 @@ async function downloadSingle(job, id, savePath, totalSize) {
     }
   };
   res.on('data', (d) => {
-    if (job.cancelled || job.diskLow) { try { res.destroy(); } catch {} return; }
+    if (job.cancelled || job.diskLow || job.stale) { try { res.destroy(); } catch {} return; }
     res.pause();
     (async () => {
       try {
         checkSpace();
         await acquireTokens(d.length, null);
-        while (job.paused && !job.cancelled && !job.diskLow) await sleep(200);
-        if (job.cancelled || job.diskLow) { try { res.destroy(); } catch {} return; }
+        while (job.paused && !job.cancelled && !job.diskLow && !job.stale) await sleep(200);
+        if (job.cancelled || job.diskLow || job.stale) { try { res.destroy(); } catch {} return; }
         downloaded += d.length;
         ws.write(d);
         db.updateDownload(id, { downloaded });
@@ -867,7 +1130,7 @@ async function downloadSingle(job, id, savePath, totalSize) {
         streamError = streamError || e;
         try { res.destroy(); } catch {}
       }
-      if (!job.cancelled && !job.diskLow) res.resume();
+      if (!job.cancelled && !job.diskLow && !job.stale) res.resume();
     })();
   });
   await new Promise((resolve, reject) => {
@@ -876,17 +1139,21 @@ async function downloadSingle(job, id, savePath, totalSize) {
     res.on('end', () => ws.end(() => done(resolve)));
     res.on('error', (e) => done(reject, e));
     res.on('close', () => {
-      if (job.cancelled) { try { ws.end(); } catch {} done(resolve); }
+      if (job.cancelled || job.stale) { try { ws.end(); } catch {} done(resolve); }
       else if (!res.complete) done(reject, new Error('connection closed before the file finished'));
     });
     ws.on('error', (e) => done(reject, e));
   });
   if (streamError) throw streamError;
   if (job.diskLow) throw job.diskLow;
+  // A refresh stops the transfer in place: keep the part file so its bytes can
+  // still be verified against the replacement link. Cancel still cleans up.
   if (job.cancelled) {
     try { ws.end(); } catch {}
     removePartsDir(partsDir);
     db.updateDownload(id, { status: 'cancelled' });
+  } else if (job.stale) {
+    return;
   } else {
     try { fs.rmSync(savePath, { force: true }); } catch {}
     moveIntoPlace(partPath, savePath);
@@ -986,7 +1253,7 @@ async function runChunks(job, id, savePath, totalSize) {
   const DEADLINE_MS = RAMP_WINDOW_MS * 3; // judge each probe over ~6s
 
   const ramp = setInterval(() => {
-    if (job.cancelled || job.paused) return;
+    if (job.cancelled || job.paused || job.stale) return;
     if (!pending.some((c) => c.status === 'pending')) return;
     syncSlots();
     const now = Date.now();
@@ -1085,7 +1352,7 @@ async function runChunks(job, id, savePath, totalSize) {
   };
 
   const ticker = setInterval(() => {
-    if (job.cancelled || job.paused) return;
+    if (job.cancelled || job.paused || job.stale) return;
     syncSlots();
     spaceCheck();
     const downloaded = bytesDone();
@@ -1100,6 +1367,14 @@ async function runChunks(job, id, savePath, totalSize) {
   }
   clearInterval(ramp);
   clearInterval(ticker);
+
+  // A refresh stopped this run deliberately. Persist what the part files hold
+  // and leave the cleanup/state to refreshLink; never delete the parts here.
+  // A concurrent Cancel still owns the cleanup, so it wins over stale.
+  if (job.stale && !job.cancelled) {
+    try { flushJobProgress(job, id); } catch {}
+    return;
+  }
 
   if (job.cancelled) {
     // Cancel discards the partial transfer: delete the temp parts and any
@@ -1158,13 +1433,13 @@ async function workerLoop(slot, job, id, pending, ctl) {
     return b !== undefined && (ctl.perSlot.get(slot.id) || 0) > b;
   };
   while (true) {
-    if (job.cancelled || job.diskLow) return;
+    if (job.cancelled || job.diskLow || job.stale) return;
     if (retired()) return;
     // wait while paused
-    while (job.paused && !job.cancelled && !job.diskLow) {
+    while (job.paused && !job.cancelled && !job.diskLow && !job.stale) {
       await sleep(200);
     }
-    if (job.cancelled || job.diskLow) return;
+    if (job.cancelled || job.diskLow || job.stale) return;
     if (retired()) return;
     // get next pending chunk assigned to this slot's connection
     let chunk = null;
@@ -1187,7 +1462,15 @@ async function workerLoop(slot, job, id, pending, ctl) {
     } catch (e) {
       console.error('CHUNK ERR', chunk.idx, e && e.message);
       if (job.diskLow) { chunk.status = 'pending'; return; }
-      if (job.paused) { chunk.status = 'pending'; continue; }
+      if (job.stale || job.paused) {
+        // A stop is not a failed attempt: keep the bytes that reached the part
+        // file and do not consume one of the chunk's retries.
+        chunk.status = 'pending';
+        db.updateChunk(chunk.dbId, { downloaded: chunk.downloaded || 0, status: 'pending' });
+        try { flushJobProgress(job, id); } catch {}
+        if (job.stale) return;
+        continue;
+      }
       chunk.retries = (chunk.retries || 0) + 1;
       if (chunk.retries > MAX_CHUNK_RETRIES || !isRetryableError(e)) {
         chunk.status = 'failed';
@@ -1198,7 +1481,10 @@ async function workerLoop(slot, job, id, pending, ctl) {
         // it, and the jitter avoids every stream retrying in lockstep.
         chunk.status = 'pending';
         const wait = Math.min(30000, 1000 * Math.pow(2, chunk.retries - 1));
-        await sleep(wait + Math.floor(Math.random() * 500));
+        const until = Date.now() + wait + Math.floor(Math.random() * 500);
+        while (Date.now() < until && !job.cancelled && !job.stale) {
+          await sleep(Math.min(200, Math.max(1, until - Date.now())));
+        }
       }
     }
   }
@@ -1347,17 +1633,19 @@ async function downloadChunk(job, id, chunk, slot) {
       try { fs.closeSync(partFd); } catch {}
     };
     const proc = spawn('curl.exe', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    if (!job.procs) job.procs = new Set();
+    job.procs.add(proc);
     let stderr = '';
     let pending = 0;
     let writeError = null;
     proc.stderr.on('data', (d) => { stderr += d.toString(); });
     proc.stdout.on('data', (d) => {
-      if (job.cancelled || job.diskLow || job.paused) { proc.kill(); return; }
+      if (job.cancelled || job.diskLow || job.paused || job.stale) { proc.kill(); return; }
       (async () => {
         pending++;
         try {
           await acquireTokens(d.length, slot.id);
-          if (job.cancelled || job.diskLow || job.paused) { proc.kill(); return; }
+          if (job.cancelled || job.diskLow || job.paused || job.stale) { proc.kill(); return; }
           const pos = chunk.downloaded; // offset inside this chunk's part file
           chunk.downloaded += d.length; // reserve the position before awaiting
           const bytesWritten = await new Promise((resolve, reject) => {
@@ -1383,6 +1671,7 @@ async function downloadChunk(job, id, chunk, slot) {
       })();
     });
     proc.on('close', (code) => {
+      if (job.procs) job.procs.delete(proc);
       (async () => {
         while (pending > 0) await sleep(5);
         closePart();
@@ -1391,6 +1680,7 @@ async function downloadChunk(job, id, chunk, slot) {
         try { fs.unlinkSync(headerFile); } catch {}
         if (job.cancelled) return resolve();
         if (job.diskLow) return reject(job.diskLow);
+        if (job.stale) return reject(Object.assign(new Error('paused'), { paused: true, stale: true }));
         if (job.paused) return reject(Object.assign(new Error('paused'), { paused: true }));
         if (writeError) return reject(writeError);
         const statusLine = (headers.split(/\r?\n/)[0] || '').trim();
@@ -1415,13 +1705,17 @@ async function downloadChunk(job, id, chunk, slot) {
         reject(new Error('curl exit ' + code + ' ' + stderr.trim()));
       })();
     });
-    proc.on('error', (e) => { closePart(); reject(e); });
+    proc.on('error', (e) => {
+      if (job.procs) job.procs.delete(proc);
+      closePart();
+      reject(e);
+    });
   });
   try {
     await attempt(conn.localAddress);
   } catch (e) {
     // Stop-conditions are not worth a second attempt on another interface.
-    if (job.cancelled || job.paused || job.diskLow || (e && e.paused)) throw e;
+    if (job.cancelled || job.paused || job.stale || job.diskLow || (e && e.paused)) throw e;
     // fallback to the default interface (e.g. VPN/virtual adapter in the way)
     await attempt(null);
   }
@@ -1454,7 +1748,14 @@ async function pause(id) {
   if (job) {
     job.paused = true;
     // Stop the clock the moment the user pauses, not when the streams drain.
+    // Kill curl first so no more bytes land after the progress flush.
+    killJobProcs(job);
     clockStop(job, id);
+  }
+  if (job && job.active) {
+    try { flushJobProgress(job, id); } catch {}
+  } else {
+    try { reconcileRowProgress(row); } catch {}
   }
   db.updateDownload(id, { status: 'paused' });
   emit('download:update', db.getDownload(id));
@@ -1479,6 +1780,7 @@ async function cancel(id) {
   const row = db.getDownload(id);
   if (job) {
     job.cancelled = true;
+    killJobProcs(job);
     clockStop(job, id);
   }
   db.updateDownload(id, { status: 'cancelled' });
@@ -1487,8 +1789,8 @@ async function cancel(id) {
   // running (failed, queued, or paused before an app restart) delete the
   // partial data here so Cancel never leaves chunks behind. Completed rows are
   // never touched by cancel.
-  if ((!job || !job.active) && row && row.status !== 'completed' && row.savePath) {
-    try { fs.rmSync(row.savePath, { force: true }); } catch {}
+  if ((!job || !job.active) && row && row.status !== 'completed') {
+    if (row.savePath) { try { fs.rmSync(row.savePath, { force: true }); } catch {} }
     removePartsDir(partsDirForRow(row, id));
   }
   // The slot was free already if nothing was running; a running job frees it
@@ -1499,16 +1801,18 @@ async function remove(id, opts = {}) {
   const row = db.getDownload(id);
   const wasComplete = row && row.status === 'completed';
   await cancel(id);
-  if (row && row.savePath) {
+  const job = jobs.get(id);
+  // Cancel asks the workers to stop; wait for them before unlinking the files
+  // they may still be writing to.
+  if (job && job.active) await waitForJobStop(job, 5000);
+  if (row && row.savePath && !wasComplete) {
     // Partial data from failed/cancelled/queued downloads is useless without
     // the download, so it is removed outright. Finished files are never
     // touched here: when the user asks to delete one, main.js moves it to the
     // Recycle Bin so a mistaken delete stays recoverable.
-    if (!wasComplete) {
-      try { fs.rmSync(row.savePath, { force: true }); } catch {}
-    }
-    removePartsDir(partsDirForRow(row, id));
+    try { fs.rmSync(row.savePath, { force: true }); } catch {}
   }
+  if (row) removePartsDir(partsDirForRow(row, id));
   db.deleteDownload(id);
   jobs.delete(id);
   reservedSavePaths.delete(id);
@@ -1524,87 +1828,233 @@ function humanSize(bytes) {
 }
 
 function fetchBytes(url, start, end) {
-  return new Promise((resolve, reject) => {
+  const want = end - start + 1;
+  return withRetries(() => new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = (e) => { if (!settled) { settled = true; reject(e); } };
+    const okay = (buf) => { if (!settled) { settled = true; resolve(buf); } };
     request(url, { headers: { Range: `bytes=${start}-${end}` }, timeout: 30000 })
       .then(({ res }) => {
         const code = res.statusCode || 0;
-        if (code >= 400) { res.resume(); return reject(new Error(httpMessage(code))); }
+        if (code === 200) {
+          res.resume();
+          const err = new Error('server ignored Range (HTTP 200)');
+          err.fatal = true;
+          return fail(err);
+        }
+        if (code >= 400) {
+          res.resume();
+          const err = new Error(httpMessage(code));
+          err.httpStatus = code;
+          return fail(err);
+        }
+        if (code !== 206) {
+          res.resume();
+          const err = new Error(`unexpected HTTP ${code} for a byte range`);
+          err.httpStatus = code;
+          return fail(err);
+        }
+        const m = /bytes\s+(\d+)-(\d+)\/(\d+)/i.exec(String(res.headers['content-range'] || ''));
+        if (!m || parseInt(m[1], 10) !== start || parseInt(m[2], 10) !== end) {
+          res.resume();
+          const err = new Error('server sent the wrong byte range');
+          err.fatal = true;
+          return fail(err);
+        }
         const bufs = [];
-        res.on('data', (d) => bufs.push(d));
-        res.on('end', () => resolve(Buffer.concat(bufs)));
-        res.on('error', reject);
+        let got = 0;
+        res.on('data', (d) => {
+          got += d.length;
+          if (got > want) {
+            try { res.destroy(); } catch {}
+            const err = new Error('server sent more bytes than requested');
+            err.fatal = true;
+            fail(err);
+            return;
+          }
+          bufs.push(d);
+        });
+        res.on('end', () => {
+          if (got !== want) return fail(new Error('the server closed the byte range early'));
+          okay(Buffer.concat(bufs));
+        });
+        res.on('error', fail);
       })
-      .catch(reject);
-  });
+      .catch(fail);
+  }));
 }
 
-// Read a completed range's bytes back from disk: the part file if this download
-// still has one, otherwise the finished file (older, preallocated jobs).
-function readChunkSample(row, chunk, n) {
-  const part = partPathFor(partsDirForRow(row, row.id), chunk.idx);
-  let file = null, offset = 0;
-  if (fileSize(part) >= n) { file = part; offset = 0; }
-  else if (fileSize(row.savePath) >= chunk.start + n) { file = row.savePath; offset = chunk.start; }
-  if (!file) return null;
-  const buf = Buffer.alloc(n);
-  const fd = fs.openSync(file, 'r');
-  try {
-    const got = fs.readSync(fd, buf, 0, n, offset);
-    return got === n ? buf : null;
-  } finally {
-    fs.closeSync(fd);
+// Read the start of a chunk back from disk. The part file is preferred; an
+// older download without one may still have its bytes in the final file. A
+// shorter prefix is returned when only part of the sample is available.
+function readChunkSample(row, chunk, maxN) {
+  const len = Math.max(0, (chunk.end - chunk.start) + 1);
+  const n = Math.min(maxN, len);
+  if (n <= 0) return null;
+  const partsDir = partsDirForRow(row, row.id);
+  const candidates = [[partPathFor(partsDir, chunk.idx), 0]];
+  if (row.savePath) candidates.push([row.savePath, chunk.start]);
+  for (const [file, offset] of candidates) {
+    const size = fileSize(file);
+    if (size < 0) continue;
+    const available = Math.min(n, Math.max(0, offset > 0 ? size - offset : size));
+    if (available <= 0) continue;
+    const buf = Buffer.alloc(available);
+    try {
+      const fd = fs.openSync(file, 'r');
+      try {
+        const got = fs.readSync(fd, buf, 0, available, offset);
+        if (got > 0) return buf.subarray(0, got);
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch {}
   }
+  return null;
+}
+
+function hasLocalData(row, id) {
+  if (!row) return false;
+  if (sumPartFiles(partsDirForRow(row, id)) > 0) return true;
+  return !!(row.savePath && fileSize(row.savePath) > 0);
+}
+
+// Compare 2-3 spread samples of the existing partial data with the replacement
+// link. Byte equality at unrelated offsets is what proves this is the same file
+// and not just another object of the same size.
+async function verifySamples(row, id, url) {
+  const chunks = db.getChunks(id);
+  const candidates = [];
+  const add = (c) => {
+    if (c && !candidates.some((x) => x.id === c.id)) candidates.push(c);
+  };
+  if (chunks.length <= 3) chunks.forEach(add);
+  else {
+    add(chunks[0]);
+    add(chunks[Math.floor(chunks.length / 2)]);
+    add(chunks[chunks.length - 1]);
+  }
+  let checked = 0;
+  for (const c of candidates) {
+    const len = Math.max(0, (c.end - c.start) + 1);
+    const cap = Math.min(65536, len);
+    if (cap <= 0) continue;
+    const local = readChunkSample(row, c, cap);
+    if (!local || !local.length) continue;
+    const fresh = await fetchBytes(url, c.start, c.start + local.length - 1);
+    if (fresh.length !== local.length || !fresh.equals(local)) {
+      throw new Error('the new link serves different content — refusing to merge it into the existing file');
+    }
+    checked++;
+    if (checked >= 3) break;
+  }
+  if (hasLocalData(row, id) && checked === 0) {
+    throw new Error('could not verify the existing partial data against the new link — remove the download and add the new link again');
+  }
+  return checked;
+}
+
+// Stop a live job without discarding anything. Workers see `stale` and return
+// before their cancel cleanup, leaving every part file untouched.
+async function stopJobForRefresh(id) {
+  const job = jobs.get(id);
+  if (!job || !job.active) return true;
+  job.paused = true;
+  job.stale = true;
+  killJobProcs(job);
+  try { clockStop(job, id); } catch {}
+  try { flushJobProgress(job, id); } catch {}
+  const stopped = await waitForJobStop(job, 5000);
+  if (stopped) {
+    job.stale = false;
+    job.paused = true;
+    job.chunks = [];
+    job.procs = new Set();
+  }
+  return stopped;
 }
 
 // Point an interrupted download at a fresh link without losing what it already
-// downloaded. The file is verified first (size + a byte-for-byte sample of a
-// completed range), so a different file can never be spliced into the partial.
+// downloaded. The file is verified first (size + spread byte-for-byte samples),
+// so a different file can never be spliced into the partial.
 async function refreshLink(id, newUrl) {
   const row = db.getDownload(id);
   if (!row) throw new Error('download not found');
+  if (row.status === 'completed' || row.status === 'assembling') {
+    throw new Error('this download is already finished');
+  }
   const url = String(newUrl || '').trim();
   if (!/^https?:\/\//i.test(url)) throw new Error('enter a valid http(s) link');
-  if (row.status === 'downloading' || row.status === 'assembling') {
-    throw new Error('pause the download before refreshing its link');
+  if (!db.getChunks(id).length && (row.downloaded || 0) > 0) {
+    throw new Error('this download has no resumable chunk records — remove it and add the new link again');
   }
 
-  const info = await headInfo(url);
-  if (!info.acceptRanges) throw new Error('this link does not support resuming (no range requests)');
-  if (row.totalSize > 0 && info.size !== row.totalSize) {
-    throw new Error(`different file: this link is ${humanSize(info.size)}, ` +
-      `the partial download is ${humanSize(row.totalSize)}`);
-  }
+  try {
+    // Refreshing while the transfer runs is allowed; stop it first so no bytes
+    // move while the replacement link is probed and verified.
+    if (row.status === 'downloading') await pause(id);
+    const stopped = await stopJobForRefresh(id);
+    if (!stopped) throw new Error('the download did not stop in time — try Refresh link again');
 
-  const chunks = db.getChunks(id);
-  const done = chunks.filter((c) => c.status === 'completed');
-  if (done.length && row.savePath) {
-    const c = done[Math.floor(done.length / 2)];
-    const n = Math.min(65536, c.end - c.start + 1);
-    const local = readChunkSample(row, c, n);
-    if (local) {
-      const fresh = await fetchBytes(url, c.start, c.start + n - 1);
-      if (fresh.length < n || !fresh.subarray(0, n).equals(local)) {
-        throw new Error('the new link serves different content — refusing to merge it into the existing file');
-      }
+    let current = db.getDownload(id);
+    if (!current) throw new Error('download not found');
+
+    const info = await headInfo(url);
+    if (!info.acceptRanges) throw new Error('this link does not support resuming (no range requests)');
+    if (current.totalSize > 0 && info.size !== current.totalSize) {
+      throw new Error(`different file: this link is ${humanSize(info.size)}, ` +
+        `the partial download is ${humanSize(current.totalSize)}`);
     }
-  }
 
-  // Drop the cached job so resume() re-reads the URL from the database, but
-  // keep its saveDir (the folder chosen when the download was added).
-  const cached = jobs.get(id);
-  if (cached) {
-    cached.chunks = [];
-    cached.paused = true;
-    cached.cancelled = false;
-  } else {
-    jobs.delete(id);
+    await verifySamples(current, id, url);
+
+    // Re-read after the network checks: progress may have been flushed while
+    // they ran, and that progress must be preserved.
+    current = db.getDownload(id);
+    if (!current) throw new Error('download not found');
+    const chunks = db.getChunks(id);
+    const local = hasLocalData(current, id);
+    if (!local && chunks.length) db.replaceChunks(id, []);
+
+    // Same row (and therefore the same part folder); only the link, size and
+    // resumability change. savePath/filename/partsDir/downloaded are kept.
+    db.updateDownload(id, {
+      url,
+      totalSize: info.size,
+      acceptRanges: info.acceptRanges ? 1 : 0,
+      status: 'paused',
+      error: null,
+      ...(local ? {} : { downloaded: 0 })
+    });
+
+    const cached = jobs.get(id);
+    if (cached) {
+      cached.url = url;
+      cached.chunks = [];
+      cached.paused = true;
+      cached.cancelled = false;
+      cached.stale = false;
+      if (!cached.procs) cached.procs = new Set();
+    }
+    for (const c of db.getChunks(id)) {
+      if (c.status === 'failed') db.updateChunk(c.id, { status: 'pending' });
+    }
+
+    const out = db.getDownload(id);
+    emit('download:update', out);
+    emitQueueState();
+    return { ...out, verified: true };
+  } catch (e) {
+    const message = friendlyError(e);
+    try {
+      const current = db.getDownload(id);
+      if (current && current.status !== 'completed') {
+        db.updateDownload(id, { error: message });
+        emit('download:update', db.getDownload(id));
+      }
+    } catch {}
+    throw new Error(message);
   }
-  db.updateDownload(id, { url, totalSize: info.size, status: 'paused', error: null });
-  for (const c of chunks) if (c.status === 'failed') db.updateChunk(c.id, { status: 'pending' });
-  const out = db.getDownload(id);
-  emit('download:update', out);
-  emitQueueState();
-  return { ...out, verified: true };
 }
 
 module.exports = {

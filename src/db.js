@@ -214,8 +214,12 @@ function updateDownload(id, patch) {
   }
 }
 function deleteDownload(id) {
-  db.prepare('DELETE FROM chunks WHERE downloadId=?').run(id);
-  db.prepare('DELETE FROM downloads WHERE id=?').run(id);
+  // Remove the chunk rows and the download together: a crash between the two
+  // statements must never leave orphaned ranges behind.
+  db.transaction(() => {
+    db.prepare('DELETE FROM chunks WHERE downloadId=?').run(id);
+    db.prepare('DELETE FROM downloads WHERE id=?').run(id);
+  })();
 }
 function getChunks(downloadId) { return db.prepare('SELECT * FROM chunks WHERE downloadId=? ORDER BY idx').all(downloadId); }
 function replaceChunks(downloadId, chunks) {
