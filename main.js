@@ -513,6 +513,11 @@ async function pollConnections() {
     if (sig !== connSignature) {
       connSignature = sig;
       downloader.invalidateLimits();
+      try {
+        downloader.refreshConnections();
+      } catch (err) {
+        console.error('adapter refresh failed', err);
+      }
       sendToRenderer('connections:update', list);
     }
   } catch {}
@@ -520,7 +525,11 @@ async function pollConnections() {
 
 // IPC
 ipcMain.handle('connections:list', async () => connections.list());
-ipcMain.handle('connections:setEnabled', async (e, id, enabled) => { connections.setEnabled(id, enabled); downloader.invalidateLimits(); });
+ipcMain.handle('connections:setEnabled', async (e, id, enabled) => {
+  connections.setEnabled(id, enabled);
+  downloader.invalidateLimits();
+  downloader.refreshConnections();
+});
 ipcMain.handle('connections:setCap', async (e, id, cap) => { connections.setCap(id, cap); downloader.invalidateLimits(); });
 
 ipcMain.handle('settings:get', async () => db.getSettings());
@@ -543,6 +552,7 @@ ipcMain.handle('settings:set', async (e, s) => {
   if ('startWithWindows' in s) autostart.setEnabled(String(s.startWithWindows) === '1');
   const out = db.setSettings(s);
   downloader.invalidateLimits();
+  downloader.refreshConnections();
   // Raising the concurrency limit should put waiting downloads to work now.
   downloader.pumpQueue();
   torrents.setSettings(out);

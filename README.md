@@ -8,7 +8,22 @@ and builds the finished file only once every piece has arrived. It is designed
 to survive huge downloads, flaky links and expired file-host URLs without
 starting over.
 
-**Current version: 1.3.4**
+**Current version: 1.3.5**
+
+---
+
+## What's new in 1.3.5
+
+- **Network adapters are picked up during a running download.** Connect or
+  enable another adapter and an active HTTP transfer starts using it within
+  about 5 seconds, including after **Pause/Resume**. Nothing is cancelled or
+  restarted and no partial data is lost.
+- **Disabling an adapter retires only its streams.** The remaining work moves to
+  the other enabled adapters and the part files are kept.
+- This is a hot-add adapter fix: the final file is unchanged, and the completed
+  download still matches the expected hash.
+- Everything from 1.3.4 remains: immediate update notifications and the
+  in-process torrent engine.
 
 ---
 
@@ -296,6 +311,10 @@ The queue keeps your connection from being split across every link at once.
   Resuming the paused one puts it back in the queue if all slots are busy.
 - After an app restart, anything that was mid-transfer is queued again and
   resumed from its part files. Downloads you paused yourself stay paused.
+- Adapters are picked up while a transfer runs. Connect or enable another
+  adapter and the running download starts using it within about 5 seconds
+  (including after Pause/Resume), as long as the server supports range
+  requests and **Max connections per download** allows another adapter.
 
 ---
 
@@ -478,6 +497,13 @@ The dialog starts in the global torrent limit unit. Changing either unit
 selector (in Settings or in the dialog) converts the entered speeds to the new
 unit, so the limit keeps its value.
 
+**Max connections per download** and the adapters enabled on the **Connections**
+tab apply to running transfers too: a newly connected/enabled adapter is used
+within about 5 seconds, including after Pause/Resume, provided the server
+supports range requests and the limit allows another adapter. Disabling an
+adapter stops its streams after their current chunk and moves the remaining
+work to the other enabled adapters; part files are kept.
+
 ---
 
 ## Troubleshooting
@@ -620,6 +646,13 @@ MIT. See [LICENSE](LICENSE).
 ---
 
 ## Version history
+
+### 1.3.5
+- A running HTTP download now picks up a network adapter connected or enabled
+  mid-transfer, including across Pause/Resume, without cancelling or restarting
+  and without losing partial data.
+- Disabling an adapter retires its streams and moves the remaining work to the
+  other enabled adapters; no data is lost and the final hash is preserved.
 
 ### 1.3.0
 - Added built-in torrent downloading from magnet links and `.torrent` files,

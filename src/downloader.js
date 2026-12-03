@@ -773,6 +773,9 @@ async function start(id) {
     for (let s = 0; s < streamsPerConn; s++) {
       for (const c of conns) slots.push(c);
     }
+    // Kept on the job so refreshConnections() can swap adapters into a
+    // transfer that is already running (see runChunks/syncSlots).
+    job.slots = slots;
 
     // Everything was already downloaded (e.g. the app quit while the file was
     // being built, or this is an old-format job with a preallocated file).
@@ -789,7 +792,7 @@ async function start(id) {
     }
 
     try {
-      await runChunks(job, id, savePath, totalSize, slots);
+      await runChunks(job, id, savePath, totalSize);
     } catch (e) {
       console.error('RUNCHUNKS ERR', e && e.stack);
       throw e;
@@ -812,6 +815,7 @@ async function start(id) {
     // Freeze the clock for whatever stopped the transfer (done, paused, failed
     // or cancelled); the stored total only ever holds active transfer time.
     clockStop(job, id);
+    job.syncSlots = null;
     job.active = false;
     // A finished/failed job frees its queue slot; let the next link start.
     setTimeout(() => { try { pumpQueue(); } catch {} }, 0);
@@ -896,7 +900,7 @@ async function downloadSingle(job, id, savePath, totalSize) {
   emit('download:update', db.getDownload(id));
 }
 
-async function runChunks(job, id, savePath, totalSize, slots) {
+async function runChunks(job, id, savePath, totalSize) {
   const pending = job.chunks.filter(c => c.status !== 'completed');
 
   // Workers are tracked dynamically because the controller below adds and
@@ -914,10 +918,6 @@ async function runChunks(job, id, savePath, totalSize, slots) {
     running.add(p);
     return p;
   };
-  // `slots` already contains one entry per starting stream (2 per adapter), so
-  // the transfer is at a useful speed while the hill climb finds headroom.
-  for (const slot of slots) startWorker(slot);
-
   const bytesDone = () => job.chunks.reduce((a, c) => a + (c.downloaded || 0), 0);
 
   // ---- Per-adapter stream controller ----
@@ -927,22 +927,68 @@ async function runChunks(job, id, savePath, totalSize, slots) {
   // dragging down a fast, steady one, and it holds each link at its own maximum
   // instead of chasing a single global target.
   const settings = db.getSettings();
-  const connIds = Array.from(new Set(slots.map((s) => s.id)));
+  let connIds = Array.from(new Set((job.slots || []).map((s) => s.id)));
   const perConnCap = Math.max(1, Math.min(32, parseInt(settings.maxStreamsPerConnection, 10) || 32));
-  const slotFor = (cid) => slots.find((s) => s.id === cid);
+  const slotFor = (cid) => (job.slots || []).find((s) => s.id === cid);
 
   const budget = ctl.budget;
   const state = new Map();
+  // Number of planned streams for one adapter in the current slot layout.
+  const slotCount = (cid) => (job.slots || []).reduce((n, s) => n + (s.id === cid ? 1 : 0), 0);
   for (const cid of connIds) {
-    budget.set(cid, Math.max(1, perSlot.get(cid) || 1));
-    state.set(cid, { prevBytes: job.connBytes.get(cid) || 0, rate: 0, probe: null, frozenUntil: 0, best: 0, fails: 0 });
+    budget.set(cid, Math.max(1, perSlot.get(cid) || 1, slotCount(cid)));
+    state.set(cid, { prevBytes: job.connBytes.get(cid) || 0, rate: 0, probe: null, frozenUntil: 0, best: 0, fails: 0, at: Date.now() });
   }
+  // Kept current by syncSlots so a newly attached adapter shows on the card.
+  const connName = new Map();
+
+  // Adapters can appear or disappear while a transfer runs. Rebuild the live
+  // view on every tick: new adapters get budget/state and their own workers,
+  // removed ones get a zero budget so their workers retire after the chunk in
+  // flight, and their pending chunks are reassigned by refreshConnections().
+  const syncSlots = () => {
+    const live = job.slots || [];
+    const counts = new Map();
+    for (const s of live) {
+      counts.set(s.id, (counts.get(s.id) || 0) + 1);
+      connName.set(s.id, s.name);
+    }
+    connIds = Array.from(counts.keys());
+    for (const cid of connIds) {
+      if (!budget.has(cid) || budget.get(cid) === 0) {
+        budget.set(cid, Math.max(1, perSlot.get(cid) || 0, counts.get(cid) || 1));
+      }
+      if (!state.has(cid)) {
+        state.set(cid, {
+          prevBytes: job.connBytes.get(cid) || 0, rate: 0, probe: null,
+          frozenUntil: 0, best: 0, fails: 0, at: Date.now()
+        });
+      }
+    }
+    for (const cid of Array.from(budget.keys())) {
+      if (!counts.has(cid)) budget.set(cid, 0);
+    }
+    // One worker per planned stream, capped by the controller's budget so a
+    // deliberate ramp-down is not undone on the next tick.
+    for (const slot of live) {
+      const cap = budget.get(slot.id) || 0;
+      if ((perSlot.get(slot.id) || 0) >= cap) continue;
+      if (running.size >= MAX_TOTAL_STREAMS) break;
+      startWorker(slot);
+    }
+  };
+  syncSlots();
+  // refreshConnections() calls this so an adapter change takes effect at once
+  // instead of waiting for the next timer tick (and while a job is paused, so
+  // workers that wake on resume already see a removed adapter's zero budget).
+  job.syncSlots = syncSlots;
   const totalBudget = () => Array.from(budget.values()).reduce((a, b) => a + b, 0);
   const DEADLINE_MS = RAMP_WINDOW_MS * 3; // judge each probe over ~6s
 
   const ramp = setInterval(() => {
     if (job.cancelled || job.paused) return;
     if (!pending.some((c) => c.status === 'pending')) return;
+    syncSlots();
     const now = Date.now();
     for (const cid of connIds) {
       const st = state.get(cid);
@@ -998,7 +1044,6 @@ async function runChunks(job, id, savePath, totalSize, slots) {
   // progress ticker
   // Per-adapter speed for this download, so the download card can show what
   // each link is contributing without opening the Connections tab.
-  const connName = new Map(slots.map((s) => [s.id, s.name]));
   if (!job.connRate) job.connRate = new Map();
   const connSnapshot = () => {
     const now = Date.now();
@@ -1041,6 +1086,7 @@ async function runChunks(job, id, savePath, totalSize, slots) {
 
   const ticker = setInterval(() => {
     if (job.cancelled || job.paused) return;
+    syncSlots();
     spaceCheck();
     const downloaded = bytesDone();
     // Keep the running clock in the database too: if the app is killed, resume
@@ -1102,17 +1148,24 @@ function isRetryableError(e) {
 }
 
 async function workerLoop(slot, job, id, pending, ctl) {
+  // The per-adapter controller can shrink a link's budget when an extra
+  // stream did not pay off, or drop it to zero when the adapter went away.
+  // Checked before and after the pause wait, so a worker that slept through
+  // an adapter removal never claims another chunk when the job resumes.
+  const retired = () => {
+    if (!ctl) return false;
+    const b = ctl.budget.get(slot.id);
+    return b !== undefined && (ctl.perSlot.get(slot.id) || 0) > b;
+  };
   while (true) {
     if (job.cancelled || job.diskLow) return;
-    // The per-adapter controller can shrink a link's budget when an extra
-    // stream did not pay off. Retire surplus workers here, before they claim
-    // another chunk, so the change takes effect without killing a transfer.
-    if (ctl && (ctl.perSlot.get(slot.id) || 0) > (ctl.budget.get(slot.id) || 1)) return;
+    if (retired()) return;
     // wait while paused
     while (job.paused && !job.cancelled && !job.diskLow) {
       await sleep(200);
     }
     if (job.cancelled || job.diskLow) return;
+    if (retired()) return;
     // get next pending chunk assigned to this slot's connection
     let chunk = null;
     for (const c of pending) {
@@ -1161,6 +1214,48 @@ const connBuckets = new Map();
 // cache them so the token bucket does not hit SQLite thousands of times a second.
 let limitCache = { settings: null, conns: null, at: 0 };
 function invalidateLimits() { limitCache.settings = null; limitCache.conns = null; limitCache.at = 0; }
+
+// A transfer fixes its adapter slots when it starts. When the user enables or
+// plugs in another adapter mid-transfer (or changes how many adapters a
+// download may use), rebuild those slots and move the chunks that have not
+// started yet onto the current adapter set. Completed chunks and chunks
+// already in flight keep their part files; runChunks().syncSlots() starts the
+// workers for the new slots and retires those of adapters that went away.
+function refreshConnections() {
+  const enabled = connections.enabledConnections();
+  const settings = db.getSettings();
+  const configuredMax = parseInt(settings.maxConnectionsPerDownload, 10);
+  const maxConn = Number.isFinite(configuredMax) && configuredMax > 0 ? configuredMax : enabled.length;
+  const conns = enabled.slice(0, maxConn);
+  // No adapter left to move work to: leave the running streams alone rather
+  // than stranding every pending chunk without a destination.
+  if (conns.length === 0) return 0;
+
+  let changed = 0;
+  for (const job of jobs.values()) {
+    if (!job.active || job.cancelled || job.singleCopy || !job.totalSize) continue;
+    const streamsPerConn = planRanges(job.totalSize, conns.length, settings).streamsPerConn;
+    const slots = [];
+    for (let s = 0; s < streamsPerConn; s++) {
+      for (const c of conns) slots.push(c);
+    }
+    job.slots = slots;
+    let rr = 0;
+    for (const chunk of job.chunks || []) {
+      if (chunk.status !== 'pending') continue;
+      chunk.connectionId = conns[rr % conns.length].id;
+      rr++;
+      if (chunk.dbId) db.updateChunk(chunk.dbId, { connectionId: chunk.connectionId });
+    }
+    // Apply the new layout now: start workers for added adapters and give
+    // removed ones a zero budget before their workers claim another chunk.
+    // Pending chunks already point at the new adapters, so a fresh worker
+    // claims one of its own ranges first.
+    if (typeof job.syncSlots === 'function') job.syncSlots();
+    changed++;
+  }
+  return changed;
+}
 function getLimits() {
   const now = Date.now();
   if (!limitCache.settings || now - limitCache.at > 1000) {
@@ -1515,5 +1610,5 @@ async function refreshLink(id, newUrl) {
 module.exports = {
   init, addJob, start, pause, resume, cancel, remove, refreshLink,
   requestStart, pumpQueue, autostart, pauseAll, resumeAll, shutdown, queueState,
-  invalidateLimits, planChunks, planRanges
+  invalidateLimits, refreshConnections, planChunks, planRanges
 };
