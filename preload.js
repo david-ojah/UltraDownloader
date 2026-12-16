@@ -22,7 +22,7 @@ contextBridge.exposeInMainWorld('api', {
     cancel: (id) => ipcRenderer.invoke('downloads:cancel', id),
     remove: (id, opts) => ipcRenderer.invoke('downloads:remove', id, opts),
     refreshLink: (id, url) => ipcRenderer.invoke('downloads:refreshLink', id, url),
-    chooseFolder: () => ipcRenderer.invoke('downloads:chooseFolder')
+    chooseFolder: (defaultPath) => ipcRenderer.invoke('downloads:chooseFolder', defaultPath)
   },
   torrents: {
     list: () => ipcRenderer.invoke('torrents:list'),
@@ -44,6 +44,13 @@ contextBridge.exposeInMainWorld('api', {
     info: () => ipcRenderer.invoke('app:info'),
     onboardingStatus: () => ipcRenderer.invoke('app:onboardingStatus'),
     whatsNew: () => ipcRenderer.invoke('app:whatsNew')
+  },
+  window: {
+    minimize: () => ipcRenderer.invoke('window:minimize'),
+    toggleMaximize: () => ipcRenderer.invoke('window:toggleMaximize'),
+    close: () => ipcRenderer.invoke('window:close'),
+    isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+    setCompact: (compact) => ipcRenderer.invoke('window:setCompact', !!compact)
   },
   updater: {
     check: () => ipcRenderer.invoke('app:updateCheck'),

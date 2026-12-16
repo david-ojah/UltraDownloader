@@ -1,4 +1,11 @@
 {
+  "1.4.0": [
+    "Complete UI redesign with Dark, Light, and System themes, custom frameless titlebar, and crisp SVG icons throughout.",
+    "Live global speed pill and throughput sparkline in the titlebar and Downloads overview.",
+    "Auto-resizing Compact mode (620x520) with an icon-only sidebar rail and streamlined task rows.",
+    "Save-location prompt when adding a download, pre-filled with your default download folder.",
+    "Search and status filter bars, keyboard shortcuts (press ? to view), and a matching Firefox extension popup."
+  ],
   "1.3.4": [
     "Update notifications now arrive immediately when a release is already published when the app starts.",
     "Fixed the Firebase startup callback being ignored even when it announced a newer version.",

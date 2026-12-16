@@ -2,316 +2,520 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="theme-color" content="#061120">
+<meta name="theme-color" content="#09090b">
 <title>Ultra Downloader</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<div class="app">
-  <aside class="sidebar">
-    <div class="brand">
-      <div class="brand-mark">U</div>
-      <div class="brand-text">
-        <div class="brand-name">Ultra</div>
-        <div class="brand-sub">Downloader</div>
-      </div>
-    </div>
-    <nav class="nav">
-      <button class="nav-item active" data-tab="downloads">
-        <span class="nav-icon">⬇</span><span>Downloads</span>
-      </button>
-
-      <button class="nav-item" data-tab="torrents">
-        <span class="nav-icon">🧲</span><span>Torrents</span>
-      </button>
-
-      <button class="nav-item" data-tab="finished">
-        <span class="nav-icon">✓</span><span>Finished</span>
-        <span class="nav-badge" id="navFinishedCount">0</span>
-      </button>
-
-      <button class="nav-item" data-tab="connections">
-        <span class="nav-icon">🌐</span><span>Connections</span>
-      </button>
-      <button class="nav-item" data-tab="settings">
-        <span class="nav-icon">⚙</span><span>Settings</span>
-      </button>
-    </nav>
-    <div class="sidebar-footer">
-      <div class="status-dot"></div>
-      <span id="appVersion">Ready</span>
-    </div>
-  </aside>
-
-  <main class="main">
-    <header class="topbar">
-      <div>
-        <h1 id="pageTitle">Downloads</h1>
-        <p id="pageSubtitle" class="subtitle">Manage your download queue</p>
-      </div>
-    </header>
-
-    <div id="updateBanner" class="update-banner" hidden role="status" aria-live="polite">
-      <div class="update-banner-icon" aria-hidden="true">⬆</div>
-      <div class="update-banner-body">
-        <div class="update-banner-title" id="updateBannerText">Update available</div>
-        <div class="update-banner-progress" id="updateBannerProgressWrap" hidden>
-          <div class="update-banner-track"><div class="update-banner-bar" id="updateBannerBar"></div></div>
-          <span class="update-banner-percent" id="updateBannerPercent">0%</span>
-        </div>
-      </div>
-      <div class="update-banner-actions">
-        <button id="updateBannerDownload" class="btn sm primary">Download update</button>
-        <button id="updateBannerInstall" class="btn sm primary" hidden>Install now</button>
-        <button id="updateBannerReleases" class="btn sm ghost">Releases</button>
-        <button id="updateBannerDismiss" class="update-banner-close" aria-label="Dismiss update banner">×</button>
-      </div>
-    </div>
-    <div id="whatsNewBanner" class="update-banner whats-new" hidden role="status" aria-live="polite">
-      <div class="update-banner-icon" aria-hidden="true">✦</div>
-      <div class="update-banner-body">
-        <div class="update-banner-title" id="whatsNewTitle">What's new in Ultra Downloader</div>
-        <ul class="whats-new-list" id="whatsNewList"></ul>
-      </div>
-      <div class="update-banner-actions">
-        <button id="whatsNewReleases" class="btn sm ghost">Releases</button>
-        <button id="whatsNewClose" class="update-banner-close" aria-label="Dismiss what's new banner">×</button>
+<div class="app-shell">
+  <!-- Custom Frameless Titlebar -->
+  <header class="titlebar">
+    <div class="titlebar-left">
+      <div class="titlebar-brand">
+        <span class="titlebar-logo" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v12"/>
+            <path d="m7 10 5 5 5-5"/>
+            <path d="M5 20h14"/>
+          </svg>
+        </span>
+        <span class="titlebar-name">Ultra Downloader</span>
+        <span class="titlebar-version" id="titlebarVersion">v1.4.0</span>
       </div>
     </div>
 
-    <div class="content">
-      <!-- Downloads -->
-      <section id="tab-downloads" class="panel active">
-        <div class="composer">
-          <input id="quickUrl" placeholder="Paste a download URL and press Enter..." />
-          <button id="quickAdd" class="btn primary">Add Download</button>
-        </div>
-        <div class="toolbar queue-toolbar">
-          <span class="hint" id="queueStatus">Downloads start automatically.</span>
-          <div class="toolbar-end">
-            <button id="pauseAll" class="btn sm ghost">Pause all</button>
-            <button id="resumeAll" class="btn sm ghost">Resume all</button>
-          </div>
-        </div>
-        <div class="stats-row">
-          <div class="stat">
-            <div class="stat-value" id="statActive">0</div>
-            <div class="stat-label">Active</div>
-          </div>
-          <div class="stat">
-            <div class="stat-value" id="statQueued">0</div>
-            <div class="stat-label">Queued</div>
-          </div>
-          <div class="stat">
-            <div class="stat-value" id="statDone">0</div>
-            <div class="stat-label">Completed</div>
-          </div>
-        </div>
-        <div class="list" id="downloadList"></div>
-      </section>
-
-      <!-- Torrents -->
-      <section id="tab-torrents" class="panel">
-        <div class="composer">
-          <input id="quickMagnet" placeholder="Paste a magnet link or .torrent URL, or browse for a local .torrent file..." />
-          <button id="torrentBrowseBtn" class="btn ghost">Browse</button>
-          <button id="addTorrent" class="btn primary">Add Torrent</button>
-        </div>
-        <div class="toolbar queue-toolbar">
-          <span class="hint" id="torrentQueueStatus">Torrents start automatically.</span>
-          <div class="toolbar-end">
-            <button id="pauseAllTorrents" class="btn sm ghost">Pause all</button>
-            <button id="resumeAllTorrents" class="btn sm ghost">Resume all</button>
-          </div>
-        </div>
-        <p class="hint" style="margin-bottom:12px">
-          Only download and share content you have the right to. Ultra Downloader does not host,
-          index or search for torrents; it only connects to the trackers and peers in the link you add.
-          Seeding continues after the download finishes until you pause or remove the torrent.
-        </p>
-        <div class="list" id="torrentList"></div>
-      </section>
-
-      <!-- Finished -->
-      <section id="tab-finished" class="panel">
-        <div class="toolbar">
-          <span class="hint" id="finishedSummary">Completed downloads</span>
-          <button id="clearFinished" class="btn sm ghost">Clear finished</button>
-        </div>
-        <div class="list" id="finishedList"></div>
-      </section>
-
-
-      <!-- Connections -->
-      <section id="tab-connections" class="panel">
-        <div class="toolbar">
-          <span class="hint">New adapters appear automatically. VPN / proxy / virtual adapters are excluded.</span>
-        </div>
-        <div class="list" id="connList"></div>
-      </section>
-
-      <!-- Settings -->
-      <section id="tab-settings" class="panel">
-        <div class="settings-card">
-          <div class="settings-group">
-            <label for="setDownloadDir">Download folder</label>
-            <div class="input-row">
-              <input id="setDownloadDir" spellcheck="false" />
-              <button id="setFolderBtn" class="btn ghost">Browse</button>
-            </div>
-          </div>
-          <div class="settings-group">
-            <label for="setTempDir">Temporary files folder</label>
-            <div class="input-row">
-              <input id="setTempDir" spellcheck="false" placeholder="Same folder as the download" />
-              <button id="setTempDirBtn" class="btn ghost">Browse</button>
-            </div>
-            <p class="settings-hint">
-              Chunk files are written here while a download runs and deleted once the finished
-              file is built. Leave empty to keep them in the download folder.
-            </p>
-          </div>
-          <div class="settings-grid">
-            <div class="settings-group">
-              <label>Max concurrent jobs</label>
-              <input id="setMaxJobs" type="number" min="1" max="10" />
-            </div>
-            <div class="settings-group">
-              <label>Max chunk size (MB)</label>
-              <input id="setMaxChunk" type="number" min="16" max="1024" step="16" />
-            </div>
-            <div class="settings-group">
-              <label>Target parallel streams</label>
-              <input id="setTargetStreams" type="number" min="1" max="16" />
-            </div>
-            <div class="settings-group">
-              <label>Max connections per download</label>
-              <input id="setMaxConn" type="number" min="1" max="8" />
-            </div>
-            <div class="settings-group">
-              <label>Max streams per adapter</label>
-              <input id="setMaxStreams" type="number" min="1" max="32" />
-            </div>
-            <div class="settings-group">
-              <label>Global speed limit (0 = unlimited)</label>
-              <input id="setGlobalSpeed" type="number" min="0" step="0.1" />
-            </div>
-            <div class="settings-group">
-              <label>Speed unit</label>
-              <select id="setSpeedUnit">
-                <option value="mbps">Megabits/s (Mbps)</option>
-                <option value="mbs">Megabytes/s (MB/s)</option>
-              </select>
-            </div>
-          </div>
-          <p class="settings-hint" style="margin-bottom:16px">
-            Downloads start automatically, up to the max concurrent limit. Extra links wait
-            in the queue; use Pause all / Resume all on the Downloads tab to control the whole queue.
-          </p>
-          <button id="saveSettings" class="btn primary">Save Settings</button>
-        </div>
-
-        <div class="settings-card" style="margin-top:16px">
-          <div class="settings-group">
-            <label class="check-row">
-              <input type="checkbox" id="setAutoUpdates" />
-              <span>Check for updates at startup</span>
-            </label>
-          </div>
-          <div class="settings-group">
-            <div class="input-row">
-              <button id="checkUpdatesBtn" class="btn ghost">Check now</button>
-              <button id="installUpdateBtn" class="btn primary" style="display:none">Install update</button>
-              <button id="openReleasesBtn" class="btn ghost">Releases page</button>
-            </div>
-            <p class="settings-hint" id="updateStatusText">No update check yet.</p>
-            <progress id="updateProgress" max="100" value="0" style="display:none"></progress>
-          </div>
-        </div>
-
-        <div class="settings-card" style="margin-top:16px">
-          <div class="settings-group">
-            <label class="check-row">
-              <input type="checkbox" id="setAutoStart" />
-              <span>Start Ultra Downloader when Windows starts</span>
-            </label>
-            <p class="settings-hint" id="setAutoStartHint">Starts hidden in the tray so downloads and the Firefox bridge are ready after you sign in.</p>
-          </div>
-        </div>
-
-        <div class="settings-card" style="margin-top:16px">
-          <div class="settings-group">
-            <label for="torrentSaveDir">Torrent download folder</label>
-            <div class="input-row">
-              <input id="torrentSaveDir" spellcheck="false" placeholder="Same as the download folder" />
-              <button id="torrentSaveDirBtn" class="btn ghost">Browse</button>
-            </div>
-            <p class="settings-hint">Torrent files are written here. Leave empty to use the download folder.</p>
-          </div>
-          <div class="settings-grid">
-            <div class="settings-group">
-              <label for="torrentMaxActive">Max active torrents</label>
-              <input id="torrentMaxActive" type="number" min="1" max="10" />
-            </div>
-            <div class="settings-group">
-              <label for="torrentPort">Listening port</label>
-              <input id="torrentPort" type="number" min="1024" max="65535" />
-            </div>
-            <div class="settings-group">
-              <label for="torrentLimitUnit">Limit unit</label>
-              <select id="torrentLimitUnit">
-                <option value="kb">KB/s</option>
-                <option value="mb">MB/s</option>
-              </select>
-            </div>
-            <div class="settings-group">
-              <label for="torrentUploadLimit">Upload limit (<span id="torrentUploadUnitLabel">KB/s</span>, 0 = unlimited)</label>
-              <input id="torrentUploadLimit" type="number" min="0" step="0.1" />
-            </div>
-            <div class="settings-group">
-              <label for="torrentDownloadLimit">Download limit (<span id="torrentDownloadUnitLabel">KB/s</span>, 0 = unlimited)</label>
-              <input id="torrentDownloadLimit" type="number" min="0" step="0.1" />
-            </div>
-            <div class="settings-group">
-              <label for="torrentRatioLimit">Stop seeding at ratio (0 = never)</label>
-              <input id="torrentRatioLimit" type="number" min="0" step="0.1" />
-            </div>
-          </div>
-          <div class="settings-group">
-            <label class="check-row">
-              <input type="checkbox" id="torrentSeeding" />
-              <span>Keep seeding after the download finishes</span>
-            </label>
-          </div>
-          <div class="settings-group">
-            <label class="check-row">
-              <input type="checkbox" id="torrentUseAdapters" />
-              <span>Use enabled network adapters</span>
-            </label>
-            <p class="settings-hint">Binds the torrent engine to the adapters enabled on the Connections tab.</p>
-          </div>
-          <p class="settings-hint" style="margin-bottom:16px">
-            Port and adapter changes apply the next time the torrent engine starts (after active
-            torrents stop or the app restarts). Per-torrent limits are set from each torrent card;
-            0 there inherits these global limits.
-          </p>
-          <button id="saveTorrentSettings" class="btn primary">Save torrent settings</button>
-        </div>
-
-        <div class="settings-card" style="margin-top:16px">
-          <div class="settings-group">
-            <label>Firefox extension</label>
-            <p class="settings-hint">Hand Firefox downloads to Ultra Downloader.</p>
-            <button id="getFirefoxExtension" class="btn ghost">Get Firefox extension</button>
-          </div>
-        </div>
-      </section>
+    <div class="titlebar-center">
+      <div class="speed-pill" id="globalSpeedPill" title="Live aggregate transfer rate">
+        <span class="speed-pill-dot" aria-hidden="true"></span>
+        <span class="speed-pill-metric">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
+          <span id="globalDownSpeed">0.00 Mbps</span>
+        </span>
+        <span class="speed-pill-sep"></span>
+        <span class="speed-pill-metric up">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+          <span id="globalUpSpeed">0.00 Mbps</span>
+        </span>
+        <svg class="mini-sparkline" id="miniSparkline" viewBox="0 0 64 16" preserveAspectRatio="none" aria-hidden="true">
+          <polyline fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" points="0,15 64,15"></polyline>
+        </svg>
+      </div>
     </div>
-  </main>
+
+    <div class="titlebar-right">
+      <button class="titlebar-icon-btn" id="themeToggleBtn" type="button" title="Toggle theme (Ctrl+Shift+T)" aria-label="Toggle color theme">
+        <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+        <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      </button>
+      <button class="titlebar-icon-btn" id="shortcutsBtn" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M6 9h.01"/><path d="M10 9h.01"/><path d="M14 9h.01"/><path d="M18 9h.01"/><path d="M8 13h8"/></svg>
+      </button>
+      <div class="window-controls">
+        <button class="win-btn" id="winMinimize" type="button" title="Minimize" aria-label="Minimize window">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg>
+        </button>
+        <button class="win-btn" id="winMaximize" type="button" title="Maximize" aria-label="Maximize window">
+          <svg class="win-icon-max" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+          <svg class="win-icon-restore" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="4" width="13" height="13" rx="2"/><path d="M4 9v9a2 2 0 0 0 2 2h9"/></svg>
+        </button>
+        <button class="win-btn close" id="winClose" type="button" title="Hide to tray" aria-label="Close window to tray">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="app-body">
+    <aside class="sidebar">
+      <nav class="nav" aria-label="Primary navigation">
+        <div class="nav-section-label">Queue</div>
+        <button class="nav-item active" data-tab="downloads" type="button" title="Downloads">
+          <span class="nav-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+          </span>
+          <span>Downloads</span>
+          <span class="nav-badge hidden" id="navActiveCount">0</span>
+          <kbd class="nav-kbd">1</kbd>
+        </button>
+
+        <button class="nav-item" data-tab="torrents" type="button" title="Torrents">
+          <span class="nav-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a14.5 14.5 0 0 0 0 18"/><path d="M3 12h18"/></svg>
+          </span>
+          <span>Torrents</span>
+          <span class="nav-badge hidden" id="navTorrentCount">0</span>
+          <kbd class="nav-kbd">2</kbd>
+        </button>
+
+        <button class="nav-item" data-tab="finished" type="button" title="Finished">
+          <span class="nav-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>
+          </span>
+          <span>Finished</span>
+          <span class="nav-badge hidden" id="navFinishedCount">0</span>
+          <kbd class="nav-kbd">3</kbd>
+        </button>
+
+        <div class="nav-section-label" style="margin-top:14px">System</div>
+        <button class="nav-item" data-tab="connections" type="button" title="Connections">
+          <span class="nav-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/></svg>
+          </span>
+          <span>Connections</span>
+          <kbd class="nav-kbd">4</kbd>
+        </button>
+
+        <button class="nav-item" data-tab="settings" type="button" title="Settings">
+          <span class="nav-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+          </span>
+          <span>Settings</span>
+          <kbd class="nav-kbd">5</kbd>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="status-dot" aria-hidden="true"></div>
+        <span id="appVersion">Ready</span>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="pageTitle">Downloads</h1>
+          <p id="pageSubtitle" class="subtitle">Manage your download queue</p>
+        </div>
+        <div class="topbar-actions">
+          <button id="densityToggleBtn" class="btn sm ghost" type="button" title="Toggle compact list density (Ctrl+Shift+D)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg>
+            <span id="densityToggleLabel">Comfortable</span>
+          </button>
+        </div>
+      </header>
+
+      <div id="updateBanner" class="update-banner" hidden role="status" aria-live="polite">
+        <div class="update-banner-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+        </div>
+        <div class="update-banner-body">
+          <div class="update-banner-title" id="updateBannerText">Update available</div>
+          <div class="update-banner-progress" id="updateBannerProgressWrap" hidden>
+            <div class="update-banner-track"><div class="update-banner-bar" id="updateBannerBar"></div></div>
+            <span class="update-banner-percent" id="updateBannerPercent">0%</span>
+          </div>
+        </div>
+        <div class="update-banner-actions">
+          <button id="updateBannerDownload" class="btn sm primary" type="button">Download update</button>
+          <button id="updateBannerInstall" class="btn sm primary" type="button" hidden>Install now</button>
+          <button id="updateBannerReleases" class="btn sm ghost" type="button">Releases</button>
+          <button id="updateBannerDismiss" class="update-banner-close" type="button" aria-label="Dismiss update banner">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="whatsNewBanner" class="update-banner whats-new" hidden role="status" aria-live="polite">
+        <div class="update-banner-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
+        </div>
+        <div class="update-banner-body">
+          <div class="update-banner-title" id="whatsNewTitle">What's new in Ultra Downloader</div>
+          <ul class="whats-new-list" id="whatsNewList"></ul>
+        </div>
+        <div class="update-banner-actions">
+          <button id="whatsNewReleases" class="btn sm ghost" type="button">Releases</button>
+          <button id="whatsNewClose" class="update-banner-close" type="button" aria-label="Dismiss what's new banner">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="content">
+        <!-- Downloads -->
+        <section id="tab-downloads" class="panel active">
+          <div class="composer">
+            <span class="composer-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            </span>
+            <input id="quickUrl" placeholder="Paste a download URL and press Enter..." />
+            <kbd class="composer-kbd">Enter</kbd>
+            <button id="quickAdd" class="btn primary" type="button">Add Download</button>
+          </div>
+
+          <div class="overview-grid">
+            <div class="stats-row">
+              <div class="stat">
+                <div class="stat-label">Active</div>
+                <div class="stat-value" id="statActive">0</div>
+              </div>
+              <div class="stat">
+                <div class="stat-label">Queued</div>
+                <div class="stat-value" id="statQueued">0</div>
+              </div>
+              <div class="stat">
+                <div class="stat-label">Completed</div>
+                <div class="stat-value" id="statDone">0</div>
+              </div>
+            </div>
+
+            <div class="spark-card" id="speedGraphCard">
+              <div class="spark-card-head">
+                <span class="stat-label">Live Throughput</span>
+                <div class="spark-card-metrics">
+                  <span class="spark-current" id="speedGraphCurrent">0.00 Mbps</span>
+                  <span class="spark-peak" id="speedGraphPeak">Peak 0.00 Mbps</span>
+                </div>
+              </div>
+              <svg class="spark-svg" id="speedSparklineSvg" viewBox="0 0 240 44" preserveAspectRatio="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="sparkAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="currentColor" stop-opacity="0.28"/>
+                    <stop offset="100%" stop-color="currentColor" stop-opacity="0"/>
+                  </linearGradient>
+                </defs>
+                <polygon class="spark-area" fill="url(#sparkAreaGrad)" points="0,44 240,44"></polygon>
+                <polyline class="spark-line" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" points="0,43 240,43"></polyline>
+              </svg>
+            </div>
+          </div>
+
+          <div class="filter-bar">
+            <div class="search-box">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input id="downloadSearch" type="search" placeholder="Filter downloads..." />
+            </div>
+            <div class="filter-pills" id="downloadFilterPills" role="group" aria-label="Filter downloads by status">
+              <button class="filter-pill active" data-filter="all" type="button">All</button>
+              <button class="filter-pill" data-filter="active" type="button">Active</button>
+              <button class="filter-pill" data-filter="queued" type="button">Queued</button>
+              <button class="filter-pill" data-filter="paused" type="button">Paused</button>
+              <button class="filter-pill" data-filter="failed" type="button">Failed</button>
+            </div>
+          </div>
+
+          <div class="toolbar queue-toolbar">
+            <span class="hint" id="queueStatus">Downloads start automatically.</span>
+            <div class="toolbar-end">
+              <button id="pauseAll" class="btn sm ghost" type="button">Pause all</button>
+              <button id="resumeAll" class="btn sm ghost" type="button">Resume all</button>
+            </div>
+          </div>
+
+          <div class="list" id="downloadList"></div>
+        </section>
+
+        <!-- Torrents -->
+        <section id="tab-torrents" class="panel">
+          <div class="composer">
+            <span class="composer-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a14.5 14.5 0 0 0 0 18"/><path d="M3 12h18"/></svg>
+            </span>
+            <input id="quickMagnet" placeholder="Paste a magnet link or .torrent URL, or browse for a local .torrent file..." />
+            <button id="torrentBrowseBtn" class="btn sm ghost" type="button">Browse</button>
+            <button id="addTorrent" class="btn primary" type="button">Add Torrent</button>
+          </div>
+
+          <div class="filter-bar">
+            <div class="search-box">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input id="torrentSearch" type="search" placeholder="Filter torrents..." />
+            </div>
+            <div class="filter-pills" id="torrentFilterPills" role="group" aria-label="Filter torrents by state">
+              <button class="filter-pill active" data-tfilter="all" type="button">All</button>
+              <button class="filter-pill" data-tfilter="downloading" type="button">Downloading</button>
+              <button class="filter-pill" data-tfilter="seeding" type="button">Seeding</button>
+              <button class="filter-pill" data-tfilter="paused" type="button">Paused</button>
+            </div>
+          </div>
+
+          <div class="toolbar queue-toolbar">
+            <span class="hint" id="torrentQueueStatus">Torrents start automatically.</span>
+            <div class="toolbar-end">
+              <button id="pauseAllTorrents" class="btn sm ghost" type="button">Pause all</button>
+              <button id="resumeAllTorrents" class="btn sm ghost" type="button">Resume all</button>
+            </div>
+          </div>
+
+          <div class="notice-bar">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+            <span>Only download and share content you have the right to. Ultra Downloader does not host, index or search for torrents; seeding continues after completion until paused or removed.</span>
+          </div>
+
+          <div class="list" id="torrentList"></div>
+        </section>
+
+        <!-- Finished -->
+        <section id="tab-finished" class="panel">
+          <div class="filter-bar">
+            <div class="search-box">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input id="finishedSearch" type="search" placeholder="Search completed downloads..." />
+            </div>
+          </div>
+          <div class="toolbar">
+            <span class="hint" id="finishedSummary">Completed downloads</span>
+            <div class="toolbar-end">
+              <button id="clearFinished" class="btn sm ghost" type="button">Clear finished</button>
+            </div>
+          </div>
+          <div class="list" id="finishedList"></div>
+        </section>
+
+        <!-- Connections -->
+        <section id="tab-connections" class="panel">
+          <div class="notice-bar">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+            <span>New adapters appear automatically. VPN, proxy, and virtual adapters are excluded from multi-connection splitting.</span>
+          </div>
+          <div class="list" id="connList"></div>
+        </section>
+
+        <!-- Settings -->
+        <section id="tab-settings" class="panel">
+          <div class="settings-stack">
+            <div class="settings-card">
+              <div class="settings-card-head">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+                <h2>Appearance</h2>
+              </div>
+              <div class="appearance-row">
+                <div class="appearance-col">
+                  <label>Color theme</label>
+                  <div class="segmented" id="themeSegmented" role="group" aria-label="Color theme">
+                    <button type="button" class="seg-btn active" data-theme-choice="dark">Dark</button>
+                    <button type="button" class="seg-btn" data-theme-choice="light">Light</button>
+                    <button type="button" class="seg-btn" data-theme-choice="system">System</button>
+                  </div>
+                </div>
+                <div class="appearance-col">
+                  <label>List density</label>
+                  <div class="segmented" id="densitySegmented" role="group" aria-label="List density">
+                    <button type="button" class="seg-btn active" data-density-choice="comfortable">Comfortable</button>
+                    <button type="button" class="seg-btn" data-density-choice="compact">Compact</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <div class="settings-card-head">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+                <h2>Downloads &amp; Engine</h2>
+              </div>
+              <div class="settings-group">
+                <label for="setDownloadDir">Download folder</label>
+                <div class="input-row">
+                  <input id="setDownloadDir" spellcheck="false" />
+                  <button id="setFolderBtn" class="btn ghost" type="button">Browse</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <label for="setTempDir">Temporary files folder</label>
+                <div class="input-row">
+                  <input id="setTempDir" spellcheck="false" placeholder="Same folder as the download" />
+                  <button id="setTempDirBtn" class="btn ghost" type="button">Browse</button>
+                </div>
+                <p class="settings-hint">
+                  Chunk files are written here while a download runs and deleted once the finished
+                  file is built. Leave empty to keep them in the download folder.
+                </p>
+              </div>
+              <div class="settings-grid">
+                <div class="settings-group">
+                  <label for="setMaxJobs">Max concurrent jobs</label>
+                  <input id="setMaxJobs" type="number" min="1" max="10" />
+                </div>
+                <div class="settings-group">
+                  <label for="setMaxChunk">Max chunk size (MB)</label>
+                  <input id="setMaxChunk" type="number" min="16" max="1024" step="16" />
+                </div>
+                <div class="settings-group">
+                  <label for="setTargetStreams">Target parallel streams</label>
+                  <input id="setTargetStreams" type="number" min="1" max="16" />
+                </div>
+                <div class="settings-group">
+                  <label for="setMaxConn">Max connections per download</label>
+                  <input id="setMaxConn" type="number" min="1" max="8" />
+                </div>
+                <div class="settings-group">
+                  <label for="setMaxStreams">Max streams per adapter</label>
+                  <input id="setMaxStreams" type="number" min="1" max="32" />
+                </div>
+                <div class="settings-group">
+                  <label for="setGlobalSpeed">Global speed limit (0 = unlimited)</label>
+                  <input id="setGlobalSpeed" type="number" min="0" step="0.1" />
+                </div>
+                <div class="settings-group">
+                  <label for="setSpeedUnit">Speed unit</label>
+                  <select id="setSpeedUnit">
+                    <option value="mbps">Megabits/s (Mbps)</option>
+                    <option value="mbs">Megabytes/s (MB/s)</option>
+                  </select>
+                </div>
+              </div>
+              <p class="settings-hint" style="margin-bottom:16px">
+                Downloads start automatically, up to the max concurrent limit. Extra links wait
+                in the queue; use Pause all / Resume all on the Downloads tab to control the whole queue.
+              </p>
+              <button id="saveSettings" class="btn primary" type="button">Save Settings</button>
+            </div>
+
+            <div class="settings-card">
+              <div class="settings-card-head">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a14.5 14.5 0 0 0 0 18"/><path d="M3 12h18"/></svg>
+                <h2>BitTorrent</h2>
+              </div>
+              <div class="settings-group">
+                <label for="torrentSaveDir">Torrent download folder</label>
+                <div class="input-row">
+                  <input id="torrentSaveDir" spellcheck="false" placeholder="Same as the download folder" />
+                  <button id="torrentSaveDirBtn" class="btn ghost" type="button">Browse</button>
+                </div>
+                <p class="settings-hint">Torrent files are written here. Leave empty to use the download folder.</p>
+              </div>
+              <div class="settings-grid">
+                <div class="settings-group">
+                  <label for="torrentMaxActive">Max active torrents</label>
+                  <input id="torrentMaxActive" type="number" min="1" max="10" />
+                </div>
+                <div class="settings-group">
+                  <label for="torrentPort">Listening port</label>
+                  <input id="torrentPort" type="number" min="1024" max="65535" />
+                </div>
+                <div class="settings-group">
+                  <label for="torrentLimitUnit">Limit unit</label>
+                  <select id="torrentLimitUnit">
+                    <option value="kb">KB/s</option>
+                    <option value="mb">MB/s</option>
+                  </select>
+                </div>
+                <div class="settings-group">
+                  <label for="torrentUploadLimit">Upload limit (<span id="torrentUploadUnitLabel">KB/s</span>, 0 = unlimited)</label>
+                  <input id="torrentUploadLimit" type="number" min="0" step="0.1" />
+                </div>
+                <div class="settings-group">
+                  <label for="torrentDownloadLimit">Download limit (<span id="torrentDownloadUnitLabel">KB/s</span>, 0 = unlimited)</label>
+                  <input id="torrentDownloadLimit" type="number" min="0" step="0.1" />
+                </div>
+                <div class="settings-group">
+                  <label for="torrentRatioLimit">Stop seeding at ratio (0 = never)</label>
+                  <input id="torrentRatioLimit" type="number" min="0" step="0.1" />
+                </div>
+              </div>
+              <div class="settings-group">
+                <label class="toggle-row">
+                  <input type="checkbox" class="toggle-input" id="torrentSeeding" />
+                  <span class="toggle-track" aria-hidden="true"></span>
+                  <span>Keep seeding after the download finishes</span>
+                </label>
+              </div>
+              <div class="settings-group">
+                <label class="toggle-row">
+                  <input type="checkbox" class="toggle-input" id="torrentUseAdapters" />
+                  <span class="toggle-track" aria-hidden="true"></span>
+                  <span>Use enabled network adapters</span>
+                </label>
+                <p class="settings-hint">Binds the torrent engine to the adapters enabled on the Connections tab.</p>
+              </div>
+              <p class="settings-hint" style="margin-bottom:16px">
+                Port and adapter changes apply the next time the torrent engine starts (after active
+                torrents stop or the app restarts). Per-torrent limits are set from each torrent card;
+                0 there inherits these global limits.
+              </p>
+              <button id="saveTorrentSettings" class="btn primary" type="button">Save torrent settings</button>
+            </div>
+
+            <div class="settings-card">
+              <div class="settings-card-head">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+                <h2>System, Updates &amp; Browser Bridge</h2>
+              </div>
+              <div class="settings-group">
+                <label class="toggle-row">
+                  <input type="checkbox" class="toggle-input" id="setAutoStart" />
+                  <span class="toggle-track" aria-hidden="true"></span>
+                  <span>Start Ultra Downloader when Windows starts</span>
+                </label>
+                <p class="settings-hint" id="setAutoStartHint">Starts hidden in the tray so downloads and the Firefox bridge are ready after you sign in.</p>
+              </div>
+              <div class="settings-divider"></div>
+              <div class="settings-group">
+                <label class="toggle-row">
+                  <input type="checkbox" class="toggle-input" id="setAutoUpdates" />
+                  <span class="toggle-track" aria-hidden="true"></span>
+                  <span>Check for updates at startup</span>
+                </label>
+              </div>
+              <div class="settings-group">
+                <div class="input-row">
+                  <button id="checkUpdatesBtn" class="btn ghost" type="button">Check now</button>
+                  <button id="installUpdateBtn" class="btn primary" type="button" style="display:none">Install update</button>
+                  <button id="openReleasesBtn" class="btn ghost" type="button">Releases page</button>
+                </div>
+                <p class="settings-hint" id="updateStatusText">No update check yet.</p>
+                <progress id="updateProgress" max="100" value="0" style="display:none"></progress>
+              </div>
+              <div class="settings-divider"></div>
+              <div class="settings-group" style="margin-bottom:0">
+                <label>Firefox extension</label>
+                <p class="settings-hint">Hand Firefox downloads directly to Ultra Downloader.</p>
+                <div style="margin-top:4px">
+                  <button id="getFirefoxExtension" class="btn ghost" type="button">Get Firefox extension</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
 </div>
 
+<!-- First-run onboarding -->
 <div id="onboarding" class="onboarding" hidden>
   <div class="onboarding-card" role="dialog" aria-modal="true" aria-labelledby="onboardingTitle">
     <div class="onboarding-head">
@@ -370,7 +574,7 @@
           <span>Start Ultra Downloader yourself when you need it.</span>
         </button>
       </div>
-      <p class="onboarding-hint">You can change this later in Settings → Start Ultra Downloader when Windows starts.</p>
+      <p class="onboarding-hint">You can change this later in Settings &rarr; Start Ultra Downloader when Windows starts.</p>
       <div class="onboarding-actions">
         <button class="btn ghost" id="onboardingBack" type="button">Back</button>
         <button class="btn primary" id="onboardingContinue" type="button" disabled>Continue</button>
@@ -381,24 +585,51 @@
 
 <div class="toast-container" id="toasts"></div>
 
+<!-- Save download location -->
+<div class="modal-backdrop" id="addDownloadModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>Save download</h3>
+      <button class="modal-close" id="addDownloadModalClose" type="button" aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <p class="modal-text">Choose where to save this download. By default it uses your download folder.</p>
+    <div class="modal-note" id="addDownloadUrlPreview"></div>
+    <div class="settings-group" style="margin-bottom:0">
+      <label for="addDownloadDir">Save to folder</label>
+      <div class="input-row">
+        <input id="addDownloadDir" type="text" spellcheck="false" placeholder="Default download folder" />
+        <button id="addDownloadBrowse" class="btn ghost" type="button">Browse</button>
+      </div>
+    </div>
+    <div class="modal-error" id="addDownloadError"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" id="addDownloadCancel" type="button">Cancel</button>
+      <button class="btn primary" id="addDownloadConfirm" type="button">Start download</button>
+    </div>
+  </div>
+</div>
+
 <!-- Refresh an expired download link -->
 <div class="modal-backdrop" id="linkModal">
   <div class="modal">
     <div class="modal-head">
       <h3>Refresh download link</h3>
-      <button class="modal-close" id="linkModalClose" aria-label="Close">×</button>
+      <button class="modal-close" id="linkModalClose" type="button" aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
     </div>
     <p class="modal-text">
       Paste a fresh link for <strong id="linkModalFile">this download</strong>. Everything already
       downloaded is kept — the app checks the new link serves the same file before resuming.
     </p>
     <div class="modal-note" id="linkModalNote"></div>
-    <input id="linkModalInput" class="modal-input" type="text" spellcheck="false"
-           placeholder="https://…" />
+    <input id="linkModalInput" class="modal-input" type="text" spellcheck="false" placeholder="https://..." />
     <div class="modal-error" id="linkModalError"></div>
     <div class="modal-actions">
-      <button class="btn ghost" id="linkModalCancel">Cancel</button>
-      <button class="btn primary" id="linkModalSave">Verify &amp; resume</button>
+      <button class="btn ghost" id="linkModalCancel" type="button">Cancel</button>
+      <button class="btn primary" id="linkModalSave" type="button">Verify &amp; resume</button>
     </div>
   </div>
 </div>
@@ -408,7 +639,9 @@
   <div class="modal">
     <div class="modal-head">
       <h3>Choose torrent files</h3>
-      <button class="modal-close" id="fileModalClose" aria-label="Close">×</button>
+      <button class="modal-close" id="fileModalClose" type="button" aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
     </div>
     <p class="modal-text">
       Uncheck files you do not want. The selection applies to pieces that have not been
@@ -417,17 +650,20 @@
     <div class="modal-file-list" id="fileModalList"></div>
     <div class="modal-error" id="fileModalError"></div>
     <div class="modal-actions">
-      <button class="btn ghost" id="fileModalCancel">Cancel</button>
-      <button class="btn primary" id="fileModalSave">Apply</button>
+      <button class="btn ghost" id="fileModalCancel" type="button">Cancel</button>
+      <button class="btn primary" id="fileModalSave" type="button">Apply</button>
     </div>
   </div>
 </div>
+
 <!-- Per-torrent speed limits -->
 <div class="modal-backdrop" id="limitModal">
   <div class="modal">
     <div class="modal-head">
       <h3>Speed limits</h3>
-      <button class="modal-close" id="limitModalClose" aria-label="Close">×</button>
+      <button class="modal-close" id="limitModalClose" type="button" aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
     </div>
     <p class="modal-text">
       Limits for <strong id="limitModalName">this torrent</strong>, in the unit selected below.
@@ -453,9 +689,9 @@
     <p class="modal-text" id="limitModalEffective"></p>
     <div class="modal-error" id="limitModalError"></div>
     <div class="modal-actions">
-      <button class="btn ghost" id="limitModalInherit">Use global limits</button>
-      <button class="btn ghost" id="limitModalCancel">Cancel</button>
-      <button class="btn primary" id="limitModalSave">Save limits</button>
+      <button class="btn ghost" id="limitModalInherit" type="button">Use global limits</button>
+      <button class="btn ghost" id="limitModalCancel" type="button">Cancel</button>
+      <button class="btn primary" id="limitModalSave" type="button">Save limits</button>
     </div>
   </div>
 </div>
@@ -465,13 +701,40 @@
   <div class="modal">
     <div class="modal-head">
       <h3>Peers</h3>
-      <button class="modal-close" id="peerModalClose" aria-label="Close">×</button>
+      <button class="modal-close" id="peerModalClose" type="button" aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
     </div>
     <p class="modal-text">Connected peers for <strong id="peerModalName">this torrent</strong>.</p>
     <div class="peer-list" id="peerModalList"></div>
     <div class="modal-error" id="peerModalError"></div>
   </div>
 </div>
+
+<!-- Keyboard shortcuts -->
+<div class="modal-backdrop" id="shortcutsModal">
+  <div class="modal modal-sm">
+    <div class="modal-head">
+      <h3>Keyboard shortcuts</h3>
+      <button class="modal-close" id="shortcutsModalClose" type="button" aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <div class="shortcuts-list">
+      <div class="shortcut-row"><span>Switch tabs</span><span><kbd>Ctrl</kbd> + <kbd>1</kbd>–<kbd>5</kbd></span></div>
+      <div class="shortcut-row"><span>Focus search</span><span><kbd>Ctrl</kbd> + <kbd>K</kbd> or <kbd>/</kbd></span></div>
+      <div class="shortcut-row"><span>Focus URL / magnet input</span><span><kbd>Ctrl</kbd> + <kbd>N</kbd></span></div>
+      <div class="shortcut-row"><span>Toggle compact density</span><span><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd></span></div>
+      <div class="shortcut-row"><span>Toggle dark / light theme</span><span><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>T</kbd></span></div>
+      <div class="shortcut-row"><span>Show shortcuts</span><span><kbd>?</kbd></span></div>
+      <div class="shortcut-row"><span>Close dialog / clear search</span><span><kbd>Esc</kbd></span></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn primary" id="shortcutsModalDone" type="button">Done</button>
+    </div>
+  </div>
+</div>
+
 <script src="renderer.js"></script>
 </body>
 </html>

@@ -61,6 +61,7 @@ function logDeletion(entry) {
 
 
 let mainWindow = null;
+let savedNormalBounds = null;
 let tray = null;
 // Set when the user really quits (tray → Quit), so the close-to-tray handler
 // lets the window go instead of hiding it forever.
@@ -290,15 +291,19 @@ function handleTorrentEvent(channel, payload) {
 
 function createWindow(showImmediately = true) {
   mainWindow = new BrowserWindow({
-    width: 1180,
-    height: 760,
-    resizable: false,
-    maximizable: false,
+    width: 1240,
+    height: 780,
+    minWidth: 500,
+    minHeight: 380,
+    frame: false,
+    titleBarStyle: 'hidden',
+    resizable: true,
+    maximizable: true,
     minimizable: true,
     fullscreenable: false,
     show: showImmediately,
     title: 'Ultra Downloader',
-    backgroundColor: '#061120',
+    backgroundColor: '#09090b',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -306,6 +311,8 @@ function createWindow(showImmediately = true) {
       zoomFactor: 1
     }
   });
+  mainWindow.on('maximize', () => sendToRenderer('window:maximized', true));
+  mainWindow.on('unmaximize', () => sendToRenderer('window:maximized', false));
   // One fixed size: no pinch zoom and no Ctrl +/- zoom.
   // setVisualZoomLevelLimits returns a promise and can reject if the render
   // frame is not ready yet; that is harmless, so ignore it and retry once the
@@ -561,7 +568,20 @@ ipcMain.handle('settings:set', async (e, s) => {
 });
 
 ipcMain.handle('downloads:list', async () => db.listDownloads());
-ipcMain.handle('downloads:add', async (e, url, opts) => downloader.addJob(url, opts));
+ipcMain.handle('downloads:add', async (e, url, opts = {}) => {
+  const nextOpts = { ...(opts || {}) };
+  if (typeof nextOpts.saveDir === 'string') {
+    const dir = nextOpts.saveDir.trim();
+    if (dir) {
+      try { fs.mkdirSync(dir, { recursive: true }); }
+      catch (err) { throw new Error(`cannot use "${dir}" — ${err.message}`); }
+      nextOpts.saveDir = dir;
+    } else {
+      delete nextOpts.saveDir;
+    }
+  }
+  return downloader.addJob(url, nextOpts);
+});
 ipcMain.handle('downloads:start', async (e, id) => downloader.requestStart(id));
 ipcMain.handle('downloads:pause', async (e, id) => downloader.pause(id));
 ipcMain.handle('downloads:resume', async (e, id) => downloader.resume(id));
@@ -635,10 +655,12 @@ ipcMain.handle('downloads:remove', async (e, id, opts = {}) => {
   }
 });
 ipcMain.handle('downloads:refreshLink', async (e, id, url) => downloader.refreshLink(id, url));
-ipcMain.handle('downloads:chooseFolder', async () => {
-  const r = await dialog.showOpenDialog(mainWindow, {
-    properties: ['openDirectory', 'createDirectory']
-  });
+ipcMain.handle('downloads:chooseFolder', async (e, defaultPath) => {
+  const options = { properties: ['openDirectory', 'createDirectory'] };
+  if (typeof defaultPath === 'string' && defaultPath.trim() && fs.existsSync(defaultPath.trim())) {
+    options.defaultPath = defaultPath.trim();
+  }
+  const r = await dialog.showOpenDialog(mainWindow, options);
   return r.canceled ? null : r.filePaths[0];
 });
 
@@ -753,6 +775,34 @@ ipcMain.handle('shell:openFolder', async (e, p) => {
     return { ok: !err, error: err || null };
   } catch (err) {
     return { ok: false, error: String((err && err.message) || err) };
+  }
+});
+ipcMain.handle('window:minimize', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.minimize();
+});
+ipcMain.handle('window:toggleMaximize', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  if (mainWindow.isMaximized()) mainWindow.unmaximize();
+  else mainWindow.maximize();
+  return mainWindow.isMaximized();
+});
+ipcMain.handle('window:close', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
+});
+ipcMain.handle('window:isMaximized', () => {
+  return !!(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMaximized());
+});
+ipcMain.handle('window:setCompact', (e, compact) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (compact) {
+    if (mainWindow.isMaximized()) mainWindow.unmaximize();
+    const b = mainWindow.getBounds();
+    if (!savedNormalBounds && b.width > 700) savedNormalBounds = b;
+    mainWindow.setSize(620, 520, true);
+  } else {
+    const target = savedNormalBounds || { width: 1240, height: 780 };
+    mainWindow.setSize(target.width, target.height, true);
+    savedNormalBounds = null;
   }
 });
 ipcMain.handle('app:quit', async () => requestGracefulQuit());

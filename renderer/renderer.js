@@ -1,6 +1,29 @@
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 
+const ICONS = {
+  download: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>',
+  torrent: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a14.5 14.5 0 0 0 0 18"/><path d="M3 12h18"/></svg>',
+  check: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>',
+  network: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/></svg>',
+  file: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>',
+  video: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="14" x="3" y="5" rx="2"/><path d="m10 9 5 3-5 3Z"/></svg>',
+  audio: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
+  archive: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>',
+  image: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>',
+  app: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>'
+};
+
+function fileTypeIcon(name) {
+  const ext = String(name || '').split('.').pop().toLowerCase();
+  if (['mp4', 'mkv', 'webm', 'mov', 'avi', 'flv', 'm4v'].includes(ext)) return ICONS.video;
+  if (['mp3', 'flac', 'wav', 'aac', 'ogg', 'm4a', 'opus'].includes(ext)) return ICONS.audio;
+  if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'iso'].includes(ext)) return ICONS.archive;
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico'].includes(ext)) return ICONS.image;
+  if (['exe', 'msi', 'dmg', 'deb', 'rpm', 'appimage', 'apk'].includes(ext)) return ICONS.app;
+  return ICONS.file;
+}
+
 let settings = {};
 let connections = [];
 let downloads = [];
@@ -11,6 +34,13 @@ let updateState = null;
 const grabCandidates = [];
 const connSpeeds = {};
 let onboarding = { slide: 1, choice: null, supported: false, needed: false };
+let downloadSearch = '';
+let downloadFilter = 'all';
+let torrentSearch = '';
+let torrentFilter = 'all';
+let finishedSearch = '';
+const speedHistoryDown = new Array(60).fill(0);
+let peakSpeedBps = 0;
 
 function fmtBytes(b) {
   if (!b) return '0 B';
@@ -174,14 +204,104 @@ const pageMeta = {
 };
 
 // Tabs / nav
-$$('.nav-item').forEach(t => t.addEventListener('click', () => {
+function switchTab(tabName) {
+  const btn = document.querySelector(`.nav-item[data-tab="${tabName}"]`);
+  const panel = $('#tab-' + tabName);
+  if (!btn || !panel) return;
   $$('.nav-item').forEach(x => x.classList.remove('active'));
   $$('.panel').forEach(x => x.classList.remove('active'));
-  t.classList.add('active');
-  $('#tab-' + t.dataset.tab).classList.add('active');
-  $('#pageTitle').textContent = pageMeta[t.dataset.tab][0];
-  $('#pageSubtitle').textContent = pageMeta[t.dataset.tab][1];
+  btn.classList.add('active');
+  panel.classList.add('active');
+  $('#pageTitle').textContent = pageMeta[tabName][0];
+  $('#pageSubtitle').textContent = pageMeta[tabName][1];
+}
+
+$$('.nav-item').forEach(t => t.addEventListener('click', () => {
+  switchTab(t.dataset.tab);
 }));
+
+// Theme & Density
+const systemThemeMq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+let currentThemePref = localStorage.getItem('ud_theme') || 'dark';
+
+function resolveTheme(pref) {
+  if (pref === 'system') return systemThemeMq && systemThemeMq.matches ? 'light' : 'dark';
+  return pref === 'light' ? 'light' : 'dark';
+}
+
+function applyTheme(pref) {
+  currentThemePref = ['dark', 'light', 'system'].includes(pref) ? pref : 'dark';
+  localStorage.setItem('ud_theme', currentThemePref);
+  const resolved = resolveTheme(currentThemePref);
+  document.documentElement.dataset.theme = resolved;
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.content = resolved === 'light' ? '#f8fafc' : '#09090b';
+  $$('#themeSegmented .seg-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.themeChoice === currentThemePref);
+  });
+}
+
+if (systemThemeMq) {
+  systemThemeMq.addEventListener('change', () => {
+    if (currentThemePref === 'system') applyTheme('system');
+  });
+}
+
+let currentDensity = localStorage.getItem('ud_density') || 'comfortable';
+function applyDensity(mode, resizeWindow = true) {
+  currentDensity = mode === 'compact' ? 'compact' : 'comfortable';
+  localStorage.setItem('ud_density', currentDensity);
+  document.body.classList.toggle('compact-mode', currentDensity === 'compact');
+  if (currentDensity === 'compact' && $('#tab-connections')?.classList.contains('active')) {
+    switchTab('downloads');
+  }
+  const lbl = $('#densityToggleLabel');
+  if (lbl) lbl.textContent = currentDensity === 'compact' ? 'Compact' : 'Comfortable';
+  $$('#densitySegmented .seg-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.densityChoice === currentDensity);
+  });
+  if (resizeWindow) {
+    window.api.window?.setCompact(currentDensity === 'compact');
+  }
+}
+
+applyTheme(currentThemePref);
+applyDensity(currentDensity, currentDensity === 'compact');
+
+$('#themeToggleBtn')?.addEventListener('click', () => {
+  const next = resolveTheme(currentThemePref) === 'dark' ? 'light' : 'dark';
+  applyTheme(next);
+});
+$$('#themeSegmented .seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => applyTheme(btn.dataset.themeChoice));
+});
+$('#densityToggleBtn')?.addEventListener('click', () => {
+  applyDensity(currentDensity === 'compact' ? 'comfortable' : 'compact');
+});
+$$('#densitySegmented .seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => applyDensity(btn.dataset.densityChoice));
+});
+
+// Window Controls
+$('#winMinimize')?.addEventListener('click', () => window.api.window?.minimize());
+$('#winMaximize')?.addEventListener('click', async () => {
+  const max = await window.api.window?.toggleMaximize();
+  document.body.classList.toggle('is-maximized', !!max);
+});
+$('#winClose')?.addEventListener('click', () => window.api.window?.close());
+window.api.on('window:maximized', (isMax) => {
+  document.body.classList.toggle('is-maximized', !!isMax);
+});
+
+// Shortcuts Modal
+function openShortcutsModal() { $('#shortcutsModal')?.classList.add('open'); }
+function closeShortcutsModal() { $('#shortcutsModal')?.classList.remove('open'); }
+$('#shortcutsBtn')?.addEventListener('click', openShortcutsModal);
+$('#shortcutsModalClose')?.addEventListener('click', closeShortcutsModal);
+$('#shortcutsModalDone')?.addEventListener('click', closeShortcutsModal);
+$('#shortcutsModal')?.addEventListener('click', (e) => {
+  if (e.target.id === 'shortcutsModal') closeShortcutsModal();
+});
 
 // Stats
 function renderQueueState() {
@@ -214,6 +334,11 @@ function updateStats() {
   if (badge) {
     badge.textContent = done;
     badge.classList.toggle('hidden', done === 0);
+  }
+  const activeBadge = $('#navActiveCount');
+  if (activeBadge) {
+    activeBadge.textContent = active;
+    activeBadge.classList.toggle('hidden', active === 0);
   }
 }
 
@@ -358,13 +483,16 @@ function buildCard(d, finished) {
   card.dataset.id = d.id;
   const speed = liveSpeeds.get(d.id) || 0;
   const pct = cardPct(d);
+  const isActiveTransfer = d.status === 'downloading' || d.status === 'assembling';
+  const titleName = d.filename || d.url;
   card.innerHTML = `
     <div class="card-head">
-      <div class="card-title" title="${escapeHtml(d.url)}">${escapeHtml(d.filename || d.url)}</div>
+      <span class="file-badge" aria-hidden="true">${fileTypeIcon(titleName)}</span>
+      <div class="card-title" title="${escapeHtml(d.url)}">${escapeHtml(titleName)}</div>
       <span class="status-pill status-${d.status}">${d.status}</span>
     </div>
     <div class="card-meta" data-meta>${finished ? finishedStats(d) : escapeHtml(progressLine(d, speed))}</div>
-    <div class="progress"><div data-bar style="width:${pct.toFixed(1)}%"></div></div>
+    <div class="progress${isActiveTransfer ? ' active' : ''}"><div data-bar style="width:${pct.toFixed(1)}%"></div></div>
     ${finished ? '' : `<div class="conn-speeds" data-conns>${connChips(d)}</div>`}
     ${d.error && d.status !== 'completed' ? `<div class="card-error">${escapeHtml(d.error)}</div>` : ''}
     <div class="card-row">
@@ -407,13 +535,30 @@ function buildCard(d, finished) {
   return card;
 }
 
+function matchesDownloadFilter(d) {
+  if (downloadFilter === 'active' && d.status !== 'downloading' && d.status !== 'assembling') return false;
+  if (downloadFilter === 'queued' && d.status !== 'queued') return false;
+  if (downloadFilter === 'paused' && d.status !== 'paused') return false;
+  if (downloadFilter === 'failed' && d.status !== 'failed' && d.status !== 'cancelled') return false;
+  if (downloadSearch) {
+    const q = downloadSearch.toLowerCase();
+    const hay = `${d.filename || ''} ${d.url || ''}`.toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  return true;
+}
+
 // Downloads rendering: active items only; completed ones move to the Finished tab.
 function renderDownloads() {
   const el = $('#downloadList');
-  const list = downloads.filter(d => d.status !== 'completed');
+  const activeAll = downloads.filter(d => d.status !== 'completed');
+  const list = activeAll.filter(matchesDownloadFilter);
   el.innerHTML = '';
   if (list.length === 0) {
-    el.innerHTML = '<div class="empty"><div class="empty-icon">⬇</div><div>No active downloads. Paste a URL above to get started.</div></div>';
+    const msg = activeAll.length > 0
+      ? 'No downloads match the current filter.'
+      : 'No active downloads. Paste a URL above to get started.';
+    el.innerHTML = `<div class="empty"><div class="empty-icon">${ICONS.download}</div><div>${msg}</div></div>`;
   } else {
     for (const d of list) el.appendChild(buildCard(d, false));
   }
@@ -422,16 +567,22 @@ function renderDownloads() {
 
 function renderFinished() {
   const el = $('#finishedList');
-  const list = downloads.filter(d => d.status === 'completed');
+  const allDone = downloads.filter(d => d.status === 'completed');
+  const list = finishedSearch
+    ? allDone.filter(d => `${d.filename || ''} ${d.url || ''}`.toLowerCase().includes(finishedSearch.toLowerCase()))
+    : allDone;
   el.innerHTML = '';
   if (list.length === 0) {
-    el.innerHTML = '<div class="empty"><div class="empty-icon">✓</div><div>Nothing finished yet. Completed downloads land here.</div></div>';
+    const msg = allDone.length > 0
+      ? 'No completed downloads match your search.'
+      : 'Nothing finished yet. Completed downloads land here.';
+    el.innerHTML = `<div class="empty"><div class="empty-icon">${ICONS.check}</div><div>${msg}</div></div>`;
   } else {
     for (const d of list) el.appendChild(buildCard(d, true));
   }
-  const total = list.reduce((a, d) => a + (d.totalSize || 0), 0);
-  $('#finishedSummary').textContent = list.length
-    ? `${list.length} completed · ${fmtBytes(total)} total`
+  const total = allDone.reduce((a, d) => a + (d.totalSize || 0), 0);
+  $('#finishedSummary').textContent = allDone.length
+    ? `${allDone.length} completed · ${fmtBytes(total)} total`
     : 'Completed downloads';
   updateStats();
 }
@@ -439,12 +590,17 @@ function renderFinished() {
 // Cheap in-place refresh for the 2x/second progress events.
 function updateCardLive(d) {
   const card = document.querySelector(`#downloadList .card[data-id="${d.id}"]`);
-  if (!card) { renderDownloads(); return; }
+  if (!card) {
+    if (matchesDownloadFilter(d)) renderDownloads();
+    return;
+  }
   const speed = liveSpeeds.get(d.id) || 0;
   const meta = card.querySelector('[data-meta]');
   if (meta) meta.textContent = progressLine(d, speed);
   const bar = card.querySelector('[data-bar]');
   if (bar) bar.style.width = cardPct(d).toFixed(1) + '%';
+  const prog = card.querySelector('.progress');
+  if (prog) prog.classList.toggle('active', d.status === 'downloading' || d.status === 'assembling');
   const chips = card.querySelector('[data-conns]');
   if (chips) chips.innerHTML = connChips(d);
   const pill = card.querySelector('.status-pill');
@@ -453,6 +609,22 @@ function updateCardLive(d) {
     pill.className = `status-pill status-${d.status}`;
   }
 }
+
+$('#downloadSearch')?.addEventListener('input', (e) => {
+  downloadSearch = e.target.value.trim();
+  renderDownloads();
+});
+$$('#downloadFilterPills .filter-pill').forEach(btn => {
+  btn.addEventListener('click', () => {
+    downloadFilter = btn.dataset.filter || 'all';
+    $$('#downloadFilterPills .filter-pill').forEach(b => b.classList.toggle('active', b === btn));
+    renderDownloads();
+  });
+});
+$('#finishedSearch')?.addEventListener('input', (e) => {
+  finishedSearch = e.target.value.trim();
+  renderFinished();
+});
 
 let lastCompletedCount = null;
 async function refreshDownloads() {
@@ -492,14 +664,70 @@ $('#resumeAll').addEventListener('click', async () => {
   toast(n ? `Resumed ${n} download${n === 1 ? '' : 's'}` : 'Queue resumed');
 });
 
-// Quick add
-$('#quickAdd').addEventListener('click', async () => {
+// Quick add -> Save download modal
+let pendingAddUrl = '';
+
+function openAddDownloadModal(url) {
+  pendingAddUrl = url;
+  $('#addDownloadUrlPreview').textContent = url;
+  $('#addDownloadDir').value = settings.downloadDir || '';
+  $('#addDownloadError').textContent = '';
+  $('#addDownloadModal').classList.add('open');
+  setTimeout(() => { $('#addDownloadConfirm')?.focus(); }, 30);
+}
+
+function closeAddDownloadModal() {
+  $('#addDownloadModal').classList.remove('open');
+  pendingAddUrl = '';
+  $('#addDownloadError').textContent = '';
+}
+
+$('#addDownloadModalClose').addEventListener('click', closeAddDownloadModal);
+$('#addDownloadCancel').addEventListener('click', closeAddDownloadModal);
+$('#addDownloadModal').addEventListener('click', (e) => {
+  if (e.target.id === 'addDownloadModal') closeAddDownloadModal();
+});
+$('#addDownloadBrowse').addEventListener('click', async () => {
+  const current = $('#addDownloadDir').value.trim() || settings.downloadDir || '';
+  const folder = await window.api.downloads.chooseFolder(current);
+  if (folder) {
+    $('#addDownloadDir').value = folder;
+    $('#addDownloadError').textContent = '';
+  }
+});
+$('#addDownloadConfirm').addEventListener('click', async () => {
+  const url = pendingAddUrl;
+  if (!url) { closeAddDownloadModal(); return; }
+  const saveDir = $('#addDownloadDir').value.trim();
+  if (!saveDir) {
+    $('#addDownloadError').textContent = 'Choose a folder to save the download.';
+    return;
+  }
+  const btn = $('#addDownloadConfirm');
+  btn.disabled = true;
+  btn.textContent = 'Starting…';
+  $('#addDownloadError').textContent = '';
+  try {
+    await window.api.downloads.add(url, { saveDir });
+    $('#quickUrl').value = '';
+    closeAddDownloadModal();
+    await refreshDownloads();
+    toast('Download added — starting automatically');
+  } catch (e) {
+    $('#addDownloadError').textContent = errText(e);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Start download';
+  }
+});
+$('#addDownloadDir').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') $('#addDownloadConfirm').click();
+});
+
+$('#quickAdd').addEventListener('click', () => {
   const url = $('#quickUrl').value.trim();
   if (!url) return;
-  await window.api.downloads.add(url, {});
-  $('#quickUrl').value = '';
-  await refreshDownloads();
-  toast('Download added — starting automatically');
+  openAddDownloadModal(url);
 });
 $('#quickUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#quickAdd').click(); });
 
@@ -668,13 +896,16 @@ function buildTorrentCard(t) {
   card.className = 'card';
   card.dataset.torrentId = t.id;
   const pct = torrentPct(t);
+  const isActive = t.state === 'downloading' || t.state === 'checking';
+  const titleName = t.name || t.source || 'Torrent';
   card.innerHTML = `
     <div class="card-head">
-      <div class="card-title" title="${escapeHtml(t.source || '')}">${escapeHtml(t.name || t.source || 'Torrent')}</div>
+      <span class="file-badge" aria-hidden="true">${ICONS.torrent}</span>
+      <div class="card-title" title="${escapeHtml(t.source || '')}">${escapeHtml(titleName)}</div>
       <span class="status-pill ${torrentStatusClass(t.state)}">${t.state}</span>
     </div>
     <div class="card-meta" data-tmeta>${escapeHtml(torrentMetaText(t))}</div>
-    <div class="progress"><div data-tbar style="width:${pct.toFixed(1)}%"></div></div>
+    <div class="progress${isActive ? ' active' : ''}"><div data-tbar style="width:${pct.toFixed(1)}%"></div></div>
     <div class="torrent-stats" data-tstats>${torrentStatsHtml(t)}</div>
     ${t.error && t.state === 'error' ? `<div class="card-error">${escapeHtml(t.error)}</div>` : ''}
     <div class="card-row">
@@ -716,6 +947,12 @@ function buildTorrentCard(t) {
 }
 
 function updateTorrentStats() {
+  const activeCount = torrents.filter(t => ['downloading', 'checking', 'seeding'].includes(t.state)).length;
+  const tBadge = $('#navTorrentCount');
+  if (tBadge) {
+    tBadge.textContent = activeCount;
+    tBadge.classList.toggle('hidden', activeCount === 0);
+  }
   const el = $('#torrentQueueStatus');
   if (!el) return;
   const max = Number(torrentQueue.max) || Number(settings.torrentMaxActive) || 2;
@@ -731,17 +968,45 @@ function updateTorrentStats() {
   el.textContent = bits.length ? bits.join(' · ') : 'Torrents start automatically.';
 }
 
+function matchesTorrentFilter(t) {
+  if (torrentFilter === 'downloading' && t.state !== 'downloading' && t.state !== 'checking' && t.state !== 'queued') return false;
+  if (torrentFilter === 'seeding' && t.state !== 'seeding') return false;
+  if (torrentFilter === 'paused' && t.state !== 'paused' && t.state !== 'error') return false;
+  if (torrentSearch) {
+    const q = torrentSearch.toLowerCase();
+    const hay = `${t.name || ''} ${t.source || ''}`.toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  return true;
+}
+
 function renderTorrents() {
   const el = $('#torrentList');
   if (!el) return;
   el.innerHTML = '';
-  if (torrents.length === 0) {
-    el.innerHTML = '<div class="empty"><div class="empty-icon">🧲</div><div>No torrents yet. Paste a magnet link or a .torrent URL above, or open a .torrent file.</div></div>';
+  const list = torrents.filter(matchesTorrentFilter);
+  if (list.length === 0) {
+    const msg = torrents.length > 0
+      ? 'No torrents match the current filter.'
+      : 'No torrents yet. Paste a magnet link or a .torrent URL above, or open a .torrent file.';
+    el.innerHTML = `<div class="empty"><div class="empty-icon">${ICONS.torrent}</div><div>${msg}</div></div>`;
   } else {
-    for (const t of torrents) el.appendChild(buildTorrentCard(t));
+    for (const t of list) el.appendChild(buildTorrentCard(t));
   }
   updateTorrentStats();
 }
+
+$('#torrentSearch')?.addEventListener('input', (e) => {
+  torrentSearch = e.target.value.trim();
+  renderTorrents();
+});
+$$('#torrentFilterPills .filter-pill').forEach(btn => {
+  btn.addEventListener('click', () => {
+    torrentFilter = btn.dataset.tfilter || 'all';
+    $$('#torrentFilterPills .filter-pill').forEach(b => b.classList.toggle('active', b === btn));
+    renderTorrents();
+  });
+});
 
 async function refreshTorrents() {
   try {
@@ -793,11 +1058,16 @@ function updateTorrentCardLive(p) {
     effectiveDownloadLimitKbps: p.downloadLimitKbps,
   });
   const card = document.querySelector(`#torrentList .card[data-torrent-id="${p.id}"]`);
-  if (!card) { renderTorrents(); return; }
+  if (!card) {
+    if (matchesTorrentFilter(t)) renderTorrents();
+    return;
+  }
   const meta = card.querySelector('[data-tmeta]');
   if (meta) meta.textContent = torrentMetaText(t);
   const bar = card.querySelector('[data-tbar]');
   if (bar) bar.style.width = torrentPct(t).toFixed(1) + '%';
+  const prog = card.querySelector('.progress');
+  if (prog) prog.classList.toggle('active', t.state === 'downloading' || t.state === 'checking');
   const stats = card.querySelector('[data-tstats]');
   if (stats) stats.innerHTML = torrentStatsHtml(t);
   const pill = card.querySelector('.status-pill');
@@ -1130,7 +1400,7 @@ async function renderConnections(forced) {
   const el = $('#connList');
   el.innerHTML = '';
   if (list.length === 0) {
-    el.innerHTML = '<div class="empty"><div class="empty-icon">🌐</div><div>No connections detected.</div></div>';
+    el.innerHTML = `<div class="empty"><div class="empty-icon">${ICONS.network}</div><div>No connections detected.</div></div>`;
     return;
   }
   for (const c of list) {
@@ -1553,6 +1823,137 @@ window.api.on('speeds:update', (arr) => {
   }
 });
 
+// ---- Live Throughput Sparkline & Global Speed Pill ----
+function updateGlobalSpeedUI() {
+  let httpDownBps = 0;
+  for (const d of downloads) {
+    if (d.status === 'downloading') httpDownBps += (liveSpeeds.get(d.id) || 0);
+  }
+  let torrentDownBps = 0;
+  let torrentUpBps = 0;
+  for (const t of torrents) {
+    if (t.state === 'downloading' || t.state === 'checking') {
+      torrentDownBps += (Number(t.downKbps) || 0) * 1000 / 8;
+    }
+    if (t.state === 'downloading' || t.state === 'seeding') {
+      torrentUpBps += (Number(t.uploadPayloadKbps) || 0) * 1000 / 8;
+    }
+  }
+  const totalDownBps = httpDownBps + torrentDownBps;
+  if (totalDownBps > peakSpeedBps) peakSpeedBps = totalDownBps;
+
+  speedHistoryDown.push(totalDownBps);
+  if (speedHistoryDown.length > 60) speedHistoryDown.shift();
+
+  const pill = $('#globalSpeedPill');
+  if (pill) pill.classList.toggle('active', totalDownBps > 0 || torrentUpBps > 0);
+  const gDown = $('#globalDownSpeed');
+  if (gDown) gDown.textContent = toSpeedValue(totalDownBps);
+  const gUp = $('#globalUpSpeed');
+  if (gUp) gUp.textContent = toSpeedValue(torrentUpBps);
+  const curEl = $('#speedGraphCurrent');
+  if (curEl) curEl.textContent = toSpeedValue(totalDownBps);
+  const peakEl = $('#speedGraphPeak');
+  if (peakEl) peakEl.textContent = `Peak ${toSpeedValue(peakSpeedBps)}`;
+
+  const maxVal = Math.max(1024, ...speedHistoryDown);
+  const n = speedHistoryDown.length;
+
+  const mini = $('#miniSparkline polyline');
+  if (mini) {
+    const pts = speedHistoryDown.map((v, i) => {
+      const x = (i / (n - 1)) * 64;
+      const y = 15 - (v / maxVal) * 13;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+    mini.setAttribute('points', pts);
+  }
+
+  const mainSvg = $('#speedSparklineSvg');
+  if (mainSvg) {
+    const linePts = speedHistoryDown.map((v, i) => {
+      const x = (i / (n - 1)) * 240;
+      const y = 42 - (v / maxVal) * 38;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+    const lineEl = mainSvg.querySelector('.spark-line');
+    const areaEl = mainSvg.querySelector('.spark-area');
+    if (lineEl) lineEl.setAttribute('points', linePts);
+    if (areaEl) areaEl.setAttribute('points', `0,44 ${linePts} 240,44`);
+  }
+}
+setInterval(updateGlobalSpeedUI, 500);
+
+// ---- Keyboard Shortcuts ----
+document.addEventListener('keydown', (e) => {
+  const activeEl = document.activeElement;
+  const isTyping = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT');
+
+  if (e.key === 'Escape') {
+    if ($('#addDownloadModal')?.classList.contains('open')) { closeAddDownloadModal(); return; }
+    if ($('#shortcutsModal')?.classList.contains('open')) { closeShortcutsModal(); return; }
+    if (isTyping && activeEl.type === 'search' && activeEl.value) {
+      activeEl.value = '';
+      activeEl.dispatchEvent(new Event('input'));
+    }
+    return;
+  }
+
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && ['1', '2', '3', '4', '5'].includes(e.key)) {
+    e.preventDefault();
+    const tabs = ['downloads', 'torrents', 'finished', 'connections', 'settings'];
+    switchTab(tabs[Number(e.key) - 1]);
+    return;
+  }
+
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    const activeTab = document.querySelector('.panel.active')?.id;
+    const searchMap = { 'tab-downloads': '#downloadSearch', 'tab-torrents': '#torrentSearch', 'tab-finished': '#finishedSearch' };
+    const target = $(searchMap[activeTab] || '#quickUrl');
+    if (target) target.focus();
+    return;
+  }
+
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
+    e.preventDefault();
+    const activeTab = document.querySelector('.panel.active')?.id;
+    if (activeTab === 'tab-torrents') {
+      $('#quickMagnet')?.focus();
+    } else {
+      switchTab('downloads');
+      $('#quickUrl')?.focus();
+    }
+    return;
+  }
+
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
+    e.preventDefault();
+    applyDensity(currentDensity === 'compact' ? 'comfortable' : 'compact');
+    return;
+  }
+
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 't') {
+    e.preventDefault();
+    applyTheme(resolveTheme(currentThemePref) === 'dark' ? 'light' : 'dark');
+    return;
+  }
+
+  if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === '/') {
+      e.preventDefault();
+      const activeTab = document.querySelector('.panel.active')?.id;
+      const searchMap = { 'tab-downloads': '#downloadSearch', 'tab-torrents': '#torrentSearch', 'tab-finished': '#finishedSearch' };
+      const target = $(searchMap[activeTab] || '#quickUrl');
+      if (target) target.focus();
+    } else if (e.key === '?') {
+      e.preventDefault();
+      if ($('#shortcutsModal')?.classList.contains('open')) closeShortcutsModal();
+      else openShortcutsModal();
+    }
+  }
+});
+
 // Init
 (async () => {
   await loadSettings();
@@ -1560,6 +1961,11 @@ window.api.on('speeds:update', (arr) => {
   await renderConnections();
   await refreshDownloads();
   await refreshTorrents();
+  updateGlobalSpeedUI();
+  try {
+    const isMax = await window.api.window?.isMaximized();
+    document.body.classList.toggle('is-maximized', !!isMax);
+  } catch {}
   try {
     const qs = await window.api.downloads.queueState();
     if (qs) { queueState = { ...queueState, ...qs }; renderQueueState(); }
@@ -1571,6 +1977,7 @@ window.api.on('speeds:update', (arr) => {
   try {
     const info = await window.api.app.info();
     $('#appVersion').textContent = info && info.version ? `Ready · v${info.version}` : 'Ready';
+    if ($('#titlebarVersion') && info && info.version) $('#titlebarVersion').textContent = `v${info.version}`;
   } catch {}
   try {
     renderUpdateStatus(await window.api.updater.status());

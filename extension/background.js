@@ -23,11 +23,14 @@ async function ping(port) {
     const res = await fetchWithTimeout(`http://127.0.0.1:${port}/ping`, {
       headers: { [CLIENT_HEADER]: CLIENT_VALUE }
     });
-    if (!res.ok) return false;
+    if (!res.ok) return null;
     const data = await res.json();
-    return !!(data && data.ok && data.api === 1);
+    if (data && data.ok && data.api === 1) {
+      return { ok: true, version: data.version || '' };
+    }
+    return null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -41,6 +44,17 @@ async function findBridge() {
     }
   }
   return null;
+}
+
+async function getBridgeStatus() {
+  const port = await findBridge();
+  if (!port) return { connected: false, port: null, version: '' };
+  const info = await ping(port);
+  return {
+    connected: !!(info && info.ok),
+    port,
+    version: (info && info.version) || ''
+  };
 }
 
 async function addUrl(url, knownPort) {
@@ -82,13 +96,20 @@ function notify(message) {
 // request. This listener hands the URL straight to the app, so another download
 // manager's network driver never sees the request.
 browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (!message || message.type !== 'ud:add' || typeof message.url !== 'string') {
-    return false;
+  if (!message || typeof message.type !== 'string') return false;
+  if (message.type === 'ud:status') {
+    getBridgeStatus().then(sendResponse).catch(() => {
+      sendResponse({ connected: false, port: null, version: '' });
+    });
+    return true;
   }
-  addUrl(message.url).then(sendResponse).catch(() => {
-    sendResponse({ ok: false, reason: 'not-running' });
-  });
-  return true;
+  if (message.type === 'ud:add' && typeof message.url === 'string') {
+    addUrl(message.url).then(sendResponse).catch(() => {
+      sendResponse({ ok: false, reason: 'not-running' });
+    });
+    return true;
+  }
+  return false;
 });
 
 browser.downloads.onCreated.addListener(async (item) => {
